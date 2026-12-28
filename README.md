@@ -47,6 +47,18 @@ It also creates the `Mods` folder if it is missing and clears the read-only flag
 4. Clears the read-only flag on the game folder.
 5. Starts the base game. Wait for the shaders to load, then quit.
 
+### Turn mods off and back on
+
+Use this if the base game shows this message when you load a character:
+
+```text
+Your mods were unable to be deactivated. Please manually delete your mods in the Hogwarts Legacy game folder before trying to load the character.
+```
+
+1. Quit the game and press **Turn mods off**. The program moves the content of `Phoenix\Mods` to `Phoenix\ModFixer-DisabledMods` beside it. Nothing is deleted.
+2. Start the base game and load the character.
+3. Before you join the ArcaneMP server again, press **Turn mods back on**.
+
 ### Read mod error
 
 Shows the error code and the missing mods. Changes nothing. Use **Copy report** to send it to your server's support channel.

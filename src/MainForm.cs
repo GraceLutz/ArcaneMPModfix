@@ -13,7 +13,9 @@ namespace ModFixer
 {
     public sealed class MainForm : Form
     {
-        const string Title = "Hogwarts Legacy Mod Fixer", FixText = "Automatic fix";
+        const string Title = "Hogwarts Legacy Mod Fixer", FixText = "Automatic fix",
+            ModsOffText = "Turn mods off", ModsOnText = "Turn mods back on",
+            NoGameText = "Set the game folder with the Browse button first.";
         static readonly Color Bg = Color.FromArgb(23, 21, 32), Panel = Color.FromArgb(34, 31, 47), Gold = Color.FromArgb(222, 184, 92),
             Light = Color.FromArgb(236, 232, 222), Dim = Color.FromArgb(160, 154, 172), Good = Color.FromArgb(120, 205, 130), Bad = Color.FromArgb(240, 120, 110);
         static readonly string[] BlockingProcesses = { "HogwartsLegacy", "ArcaneMPLauncher" };
@@ -28,7 +30,7 @@ namespace ModFixer
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, restoreButton, copyButton, backupButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -88,12 +90,14 @@ namespace ModFixer
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
             fixButton = MakeButton(FixText, true);
+            modsButton = MakeButton(ModsOffText, false);
             fullButton = MakeButton("Full repair (5 steps)", false);
             readButton = MakeButton("Read mod error", false);
             copyButton = MakeButton("Copy report", false);
             restoreButton = MakeButton("Restore saves", false);
             backupButton = MakeButton("Backup folder", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, restoreButton, backupButton });
+            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, modsButton, restoreButton, backupButton });
+            buttons.SetFlowBreak(copyButton, true);
             layout.Controls.Add(buttons, 0, 6); layout.SetColumnSpan(buttons, 3);
 
             for (int i = 0; i < 7; i++) layout.RowStyles.Add(i == 5 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
@@ -103,6 +107,7 @@ namespace ModFixer
             readButton.Click += async (s, e) => await Guard(() => { output.Clear(); return ReadReport(); });
             fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(AutoFix); };
             fullButton.Click += async (s, e) => await Guard(() => FullFix(""));
+            modsButton.Click += async (s, e) => await Guard(ToggleMods);
             restoreButton.Click += async (s, e) => await Guard(Restore);
             copyButton.Click += (s, e) => CopyReport();
             backupButton.Click += (s, e) => { Directory.CreateDirectory(user.BackupRoot); Process.Start("explorer.exe", "\"" + user.BackupRoot + "\""); };
@@ -172,8 +177,17 @@ namespace ModFixer
         /// </summary>
         async Task AutoFix()
         {
-            if (game == null) { Info("Set the game folder with the Browse button first.", MessageBoxIcon.Warning); return; }
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!WaitUntilClosed()) return;
+
+            int off = ModSwitch.Off(game).Count;
+            if (off > 0)
+            {
+                if (MessageBox.Show(this, off + " mod(s) are turned off. ArcaneMP needs them, so they have to be turned back on first.\n\nTurn them back on now?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                output.Clear();
+                await SwitchMods(true);
+                return;
+            }
 
             StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -204,6 +218,7 @@ namespace ModFixer
             if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod(s) are not downloaded yet, ArcaneMP will download them when you join.", Gold);
             Say("Now start ArcaneMP and join the server.", Good);
             Say("If you get an error again, press \"Automatic fix\" once more.", Light);
+            Say("To load a character without mods in the base game, press \"Turn mods off\" first.", Light);
         }
 
         string StageMods(StagePlan plan, string replacedDir)
@@ -218,7 +233,7 @@ namespace ModFixer
 
         async Task FullFix(string intro)
         {
-            if (game == null) { Info("Set the game folder with the Browse button first.", MessageBoxIcon.Warning); return; }
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!WaitUntilClosed()) return;
 
             var backup = BackupSet.New(user);
@@ -295,7 +310,7 @@ namespace ModFixer
             }
             catch (UnauthorizedAccessException)
             {
-                RunElevated();
+                RunElevated(Program.ElevatedSwitch);
                 how = "set up with administrator rights";
                 FileOps.ProbeWrite(game.Mods);
             }
@@ -308,7 +323,7 @@ namespace ModFixer
             AttributeResult r = FileOps.ClearReadOnly(game.Root);
             if (r.Denied > 0 && !elevatedDone)
             {
-                RunElevated();
+                RunElevated(Program.ElevatedSwitch);
                 AttributeResult again = FileOps.ClearReadOnly(game.Root);
                 return "read-only flag cleared with administrator rights" + (again.Denied > 0 ? ", failed for " + again.Denied + " item(s)" : "");
             }
@@ -316,10 +331,10 @@ namespace ModFixer
             return r.Changed == 0 && !elevatedDone ? "no file or folder was read-only" : "read-only flag cleared (" + r.Changed + " item(s))";
         }
 
-        void RunElevated()
+        void RunElevated(string action)
         {
             BeginInvoke((Action)(() => Say("This needs administrator rights, Windows will ask you now.", Gold)));
-            var info = new ProcessStartInfo(Application.ExecutablePath, Program.ElevatedSwitch + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
+            var info = new ProcessStartInfo(Application.ExecutablePath, action + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
             using (Process p = Process.Start(info))
             {
                 p.WaitForExit();
@@ -340,7 +355,7 @@ namespace ModFixer
                 Process.Start("explorer.exe", "\"" + game.LaunchUri + "\"");
             }
             else Say("Start the base game yourself now (NOT ArcaneMP).", Light);
-            Say("Wait for the main menu and the shaders to load, then quit the game. This program notices when you are done.", Light);
+            Say("Wait for the main menu and the shaders to load, then quit the game. Do not load a character yet. This program notices when you are done.", Light);
 
             waitingForGame = true;
             stopWaiting = false;
@@ -372,6 +387,52 @@ namespace ModFixer
                 Say("If the error is still there, press \"Read mod error\", then \"Copy report\", and send it to your server's support channel.", Light);
             }
             finally { waitingForGame = false; fixButton.Text = FixText; }
+        }
+
+        // ---- Turn mods off / Turn mods back on ----
+
+        async Task ToggleMods()
+        {
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
+            if (!WaitUntilClosed()) return;
+            int on = ModSwitch.On(game).Count, off = ModSwitch.Off(game).Count;
+            if (on == 0 && off == 0) { Info("There are no mods in this folder, so there is nothing to turn off:\n" + game.Mods, MessageBoxIcon.Information); return; }
+
+            string question = on > 0
+                ? on + " mod(s) are in the game folder. Turning them off moves them here:\n   " + ModSwitch.OffDir(game) + "\n\nUse this if the game says \"Your mods were unable to be deactivated\", or if you want to load a character without mods. Nothing is deleted.\n\nBefore you join the ArcaneMP server again, press \"Turn mods back on\".\n\nContinue?"
+                : "This puts " + off + " turned-off mod(s) back into the game folder:\n   " + game.Mods + "\n\nContinue?";
+            if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            output.Clear();
+            await SwitchMods(on == 0);
+        }
+
+        async Task SwitchMods(bool turnOn)
+        {
+            Func<int> work = () => turnOn ? ModSwitch.TurnOn(game) : ModSwitch.TurnOff(game);
+            try
+            {
+                int n = await Task.Run(() =>
+                {
+                    try { return work(); }
+                    catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); return work(); }
+                });
+                Say("✔ " + n + (turnOn ? " mod(s) turned back on." : " mod(s) turned off."), Good);
+                int left = turnOn && Directory.Exists(ModSwitch.OffDir(game)) ? Directory.GetFileSystemEntries(ModSwitch.OffDir(game)).Length : 0;
+                if (left > 0) Say(left + " mod(s) were already in the game, so their other copies stayed here: " + ModSwitch.OffDir(game), Gold);
+                Say(turnOn ? "Now start ArcaneMP and join the server." : "Now start the base game and load your character.", Light);
+                if (!turnOn) Say("Before you join the ArcaneMP server again, close the game and press \"Turn mods back on\".", Gold);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception)
+            {
+                Say("✖ Moving the mods failed: " + ModReader.Anonymize(e.Message, user), Bad);
+                Say("Close every program that may be using the folder (game, ArcaneMP, antivirus), then press the button again. Mods that were already moved are not lost.", Bad);
+            }
+        }
+
+        void UpdateModsButton()
+        {
+            try { modsButton.Text = game != null && ModSwitch.On(game).Count == 0 && ModSwitch.Off(game).Count > 0 ? ModsOnText : ModsOffText; }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { modsButton.Text = ModsOffText; }
         }
 
         // ---- Saves ----
@@ -436,11 +497,11 @@ namespace ModFixer
         {
             if (busy) return;
             busy = true;
-            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, restoreButton };
+            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton };
             foreach (Button b in all) b.Enabled = false;
             try { await action(); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ Error: " + ModReader.Anonymize(e.Message, user), Bad); }
-            finally { busy = false; foreach (Button b in all) b.Enabled = true; }
+            finally { busy = false; foreach (Button b in all) b.Enabled = true; UpdateModsButton(); }
         }
 
         void BrowseGame()
@@ -468,7 +529,7 @@ namespace ModFixer
                 return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
         }
 
-        void SetGame(GameInstall g) { game = g; gameBox.Text = g == null ? "not found, please set it with Browse" : g.Root + "   (" + g.Source + ")"; }
+        void SetGame(GameInstall g) { game = g; gameBox.Text = g == null ? "not found, please set it with Browse" : g.Root + "   (" + g.Source + ")"; UpdateModsButton(); }
         void SetArcane(string dir) { arcaneDir = dir; arcaneBox.Text = dir ?? "not found, please set it with Browse"; }
 
         void SetStep(int i, State s)
@@ -500,7 +561,7 @@ namespace ModFixer
 
         static Button MakeButton(string text, bool primary)
         {
-            var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 8, 0), BackColor = primary ? Gold : Panel, ForeColor = primary ? Color.Black : Light, UseVisualStyleBackColor = false };
+            var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 8, 8), BackColor = primary ? Gold : Panel, ForeColor = primary ? Color.Black : Light, UseVisualStyleBackColor = false };
             b.FlatAppearance.BorderColor = primary ? Gold : Color.FromArgb(84, 78, 104);
             return b;
         }

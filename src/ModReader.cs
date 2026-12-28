@@ -170,6 +170,10 @@ namespace ModFixer
             if (game != null)
             {
                 Section(sb, "Mods in " + game.Mods, ListMods(game.Mods), Directory.Exists(game.Mods) ? "the folder is empty" : "the folder does not exist");
+                int off = ModSwitch.Off(game).Count;
+                if (off > 0) sb.AppendLine("Turned-off mods: " + off + " (" + ModSwitch.OffDir(game) + ")");
+                string parked = Path.Combine(game.Phoenix, "ArcaneMP-ParkedMods");
+                if (Directory.Exists(parked)) sb.AppendLine("Moved aside by ArcaneMP: " + Directory.GetDirectories(parked).Length + " (" + parked + ")");
                 foreach (string stray in GameLocator.StrayModsFolders(game))
                     Section(sb, "MISPLACED mods (the fix moves them to the game): " + stray, ListMods(stray), "");
                 sb.AppendLine();
