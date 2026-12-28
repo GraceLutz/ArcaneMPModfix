@@ -30,7 +30,7 @@ namespace ModFixer
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton, moreButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -90,14 +90,24 @@ namespace ModFixer
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
             fixButton = MakeButton(FixText, true);
+            fixButton.Font = new Font("Segoe UI Semibold", 11f);
             modsButton = MakeButton(ModsOffText, false);
             fullButton = MakeButton("Full repair (5 steps)", false);
             readButton = MakeButton("Read mod error", false);
             copyButton = MakeButton("Copy report", false);
             restoreButton = MakeButton("Restore saves", false);
             backupButton = MakeButton("Backup folder", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, modsButton, restoreButton, backupButton });
-            buttons.SetFlowBreak(copyButton, true);
+            moreButton = MakeButton("More options", false);
+            buttons.Controls.AddRange(new Control[] { fixButton, copyButton, moreButton, fullButton, readButton, modsButton, restoreButton, backupButton });
+            buttons.SetFlowBreak(moreButton, true);
+            Button[] extra = { fullButton, readButton, modsButton, restoreButton, backupButton };
+            foreach (Button b in extra) b.Visible = false;
+            moreButton.Click += (s, e) =>
+            {
+                bool show = !fullButton.Visible;
+                foreach (Button b in extra) b.Visible = show;
+                moreButton.Text = show ? "Fewer options" : "More options";
+            };
             layout.Controls.Add(buttons, 0, 6); layout.SetColumnSpan(buttons, 3);
 
             for (int i = 0; i < 7; i++) layout.RowStyles.Add(i == 5 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
@@ -116,6 +126,7 @@ namespace ModFixer
             {
                 // Block closing during file operations, but allow it while waiting for the game.
                 if (busy && !waitingForGame) { e.Cancel = true; Say("An operation is still running, please wait for it to finish.", Bad); }
+                else if (playingBaseGame && !PutModsBackBeforeClosing(e.CloseReason)) e.Cancel = true;
             };
         }
 
@@ -172,53 +183,144 @@ namespace ModFixer
         // ---- Repair ----
 
         /// <summary>
-        /// If the mods were downloaded but never reached the game, copies them in: nothing is deleted or downloaded again.
-        /// For other errors, or if that has already been done, offers the full 5-step repair.
+        /// The single main button. Asks only where the error came from, then does everything by itself: repairs or sets aside the mods,
+        /// starts the right program, and puts the mods back when they are needed again. Nothing is deleted.
         /// </summary>
         async Task AutoFix()
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
-            if (!WaitUntilClosed()) return;
+            DialogResult where = AskWhere();
+            if (where == DialogResult.Cancel || !WaitUntilClosed()) return;
+            if (where == DialogResult.Yes) await FixForServer(); else await PlayBaseGame();
+        }
 
-            int off = ModSwitch.Off(game).Count;
-            if (off > 0)
-            {
-                if (MessageBox.Show(this, off + " mod(s) are turned off. ArcaneMP needs them, so they have to be turned back on first.\n\nTurn them back on now?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                output.Clear();
-                await SwitchMods(true);
-                return;
-            }
+        bool serverFixed;
 
-            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
-            List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
-            if (plan.ToCopy.Count == 0)
-            {
-                await FullFix(plan.AlreadyInPlace > 0
-                    ? "The mods listed in the log are already in place. If joining still fails, the full repair may help.\n\n"
-                    : "There are no downloaded mods to copy, so the full repair is next.\n\n");
-                return;
-            }
-
-            string question = plan.ToCopy.Count + " mod(s) were downloaded but never reached the game. The automatic fix will:\n\n"
-                + "• Create this folder if missing and make it writable: " + game.Mods + "\n"
-                + (strays.Count == 0 ? "" : "• Move misplaced mods there from:\n   " + string.Join("\n   ", strays) + "\n")
-                + "• Clear the read-only flag in: " + game.Root + "\n"
-                + "• Copy the downloaded mods into the game (" + FileOps.HumanSize(plan.Bytes) + ").\n\n"
-                + "Nothing is deleted, your saves are not touched, and the mods do not have to be downloaded again.\n\nContinue?";
-            if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        async Task FixForServer()
+        {
+            if (serverFixed) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
-            Say("=== AUTOMATIC FIX ===", Gold);
+            Say("=== AUTOMATIC FIX: SERVER ===", Gold);
+            if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
+
+            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
+            List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
             var backup = BackupSet.New(user);
             if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_conflicts")))) return;
             if (!await Step(4, () => ClearAttributes())) return;
-            if (!await Step(StageStep, () => StageMods(plan, Path.Combine(backup.Dir, "Mods_replaced")))) return;
+            if (!await Step(StageStep, () => plan.ToCopy.Count > 0 ? StageMods(plan, Path.Combine(backup.Dir, "Mods_replaced"))
+                : ModSwitch.On(game).Count > 0 ? "the downloaded mods are already in place" : "no downloaded mods to copy, ArcaneMP will download them")) return;
 
             if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod(s) are not downloaded yet, ArcaneMP will download them when you join.", Gold);
-            Say("Now start ArcaneMP and join the server.", Good);
+            serverFixed = true;
+            StartArcane();
             Say("If you get an error again, press \"Automatic fix\" once more.", Light);
-            Say("To load a character without mods in the base game, press \"Turn mods off\" first.", Light);
+        }
+
+        bool playingBaseGame;
+
+        async Task PlayBaseGame()
+        {
+            serverFixed = false;
+            output.Clear();
+            Say("=== AUTOMATIC FIX: BASE GAME ===", Gold);
+            if (ModSwitch.On(game).Count > 0 && !await SwitchMods(false)) return;
+            playingBaseGame = true;
+            try
+            {
+                StartGame();
+                Say("Load your character and play. Keep this program open: when you quit the game, it puts the mods back.", Light);
+                await WaitForGame("Cancel", false, "The game is running. The mods come back when you quit.");
+            }
+            finally { playingBaseGame = false; }
+            if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
+            Say("To play on the server, press \"Automatic fix\" and choose the server.", Light);
+        }
+
+        DialogResult AskWhere()
+        {
+            using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 232), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
+            {
+                Button server = BigChoice("On the ArcaneMP server\nFixes the mods and starts ArcaneMP.", DialogResult.Yes, 62), story = BigChoice("In the base game (story)\nSets the mods aside, starts the game, and puts them back when you quit.", DialogResult.No, 142);
+                f.Controls.Add(new Label { Text = "Where did you get the error?", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), ForeColor = Gold, Location = new Point(18, 16) });
+                f.Controls.Add(server); f.Controls.Add(story);
+                f.AcceptButton = server;
+                return f.ShowDialog(this);
+            }
+        }
+
+        static Button BigChoice(string text, DialogResult result, int top)
+        {
+            Button b = MakeButton(text, false);
+            b.AutoSize = false;
+            b.Bounds = new Rectangle(20, top, 480, 68);
+            b.TextAlign = ContentAlignment.MiddleLeft;
+            b.DialogResult = result;
+            return b;
+        }
+
+        void StartArcane()
+        {
+            try
+            {
+                if (arcaneDir == null) { Say("Now start ArcaneMP and join the server.", Good); return; }
+                Process.Start(new ProcessStartInfo(Path.Combine(arcaneDir, "ArcaneMPLauncher.exe")) { UseShellExecute = true, WorkingDirectory = arcaneDir });
+                Say("✔ ArcaneMP has been started. Join the server.", Good);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("Now start ArcaneMP and join the server.", Good); }
+        }
+
+        void StartGame()
+        {
+            string exe = Path.Combine(game.Root, "HogwartsLegacy.exe"), target = game.LaunchUri ?? (File.Exists(exe) ? exe : null);
+            if (target == null) { Say("Start the base game yourself now (NOT ArcaneMP).", Gold); return; }
+            Say("Starting the base game...", Light);
+            // Through Explorer the game starts with normal rights even if this program runs as administrator.
+            Process.Start("explorer.exe", "\"" + target + "\"");
+        }
+
+        /// <returns>null: Skip / Cancel</returns>
+        async Task<TimeSpan?> WaitForGame(string stopText, bool canStopWhileRunning, string runningText)
+        {
+            waitingForGame = true;
+            stopWaiting = false;
+            fixButton.Text = stopText;
+            fixButton.Enabled = true;
+            try
+            {
+                var waited = Stopwatch.StartNew();
+                bool warned = false;
+                while (!IsRunning("HogwartsLegacy"))
+                {
+                    if (stopWaiting || (playingBaseGame && IsRunning("ArcaneMPLauncher"))) return null;
+                    if (!warned && waited.Elapsed > TimeSpan.FromMinutes(1.5)) { warned = true; Say("The game has not started yet. Start it yourself from Steam / Epic.", Gold); }
+                    await Task.Delay(1500);
+                }
+                Say(runningText, Light);
+                fixButton.Enabled = canStopWhileRunning;
+                var ran = Stopwatch.StartNew();
+                int gone = 0; // there can be a short gap between the bootstrapper and the actual game process
+                while (gone < 8)
+                {
+                    if (stopWaiting) return null;
+                    await Task.Delay(1500);
+                    gone = IsRunning("HogwartsLegacy") ? 0 : gone + 1;
+                }
+                return ran.Elapsed;
+            }
+            finally { waitingForGame = false; fixButton.Text = FixText; fixButton.Enabled = false; }
+        }
+
+        /// <summary>Mods set aside for the base game go back before closing, unless the game is still running.</summary>
+        bool PutModsBackBeforeClosing(CloseReason reason)
+        {
+            if (IsRunning("HogwartsLegacy"))
+                return reason != CloseReason.UserClosing || MessageBox.Show(this, "The game is still running. If you close this program now, the mods stay turned off until you press \"Automatic fix\" again.\n\nClose it anyway?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+            try { ModSwitch.TurnOn(game); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+            return true;
         }
 
         string StageMods(StagePlan plan, string replacedDir)
@@ -246,7 +348,7 @@ namespace ModFixer
                 + "• Start the base game.\n\n"
                 + "Your story saves and settings are in these folders too. They are not deleted, they go here:\n   " + backup.Dir + "\n\n"
                 + "The downloaded mods also go to the backup, so ArcaneMP will download them again.\n\n"
-                + "You can put your saves back at the end with \"Restore saves\".\n\nContinue?";
+                + "At the end the program puts your saves back by itself.\n\nContinue?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             output.Clear();
@@ -261,7 +363,7 @@ namespace ModFixer
             if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "mod-error-report.txt"), report, new System.Text.UTF8Encoding(true));
-            await FirstLaunch();
+            await FirstLaunch(backup);
         }
 
         async Task<bool> Step(int i, Func<string> work)
@@ -343,50 +445,35 @@ namespace ModFixer
             elevatedDone = true;
         }
 
-        async Task FirstLaunch()
+        async Task FirstLaunch(BackupSet backup)
         {
             SetStep(5, State.Running);
             Say("", Light);
             Say("Do NOT join the server yet!", Gold);
-            if (game.LaunchUri != null)
-            {
-                Say("Starting the base game (" + game.Source + ")...", Light);
-                // Through Explorer the game starts with normal rights even if this program runs as administrator.
-                Process.Start("explorer.exe", "\"" + game.LaunchUri + "\"");
-            }
-            else Say("Start the base game yourself now (NOT ArcaneMP).", Light);
+            StartGame();
             Say("Wait for the main menu and the shaders to load, then quit the game. Do not load a character yet. This program notices when you are done.", Light);
+            TimeSpan? ran = await WaitForGame("Skip", true, "The game is running. Quit it once the shaders have loaded.");
+            if (ran == null) { SetStep(5, State.Waiting); Say("You skipped the wait. Before joining, start the base game once and let the shaders load.", Gold); }
+            else
+            {
+                SetStep(5, State.Done);
+                Say("✔ Step 5: the game ran for " + Math.Max(1, (int)ran.Value.TotalMinutes) + " min.", Good);
+                if (ran.Value < TimeSpan.FromMinutes(1)) Say("That was very short. If you did not reach the main menu, start the base game once more.", Gold);
+            }
+            if (!await PutSavesBack(backup)) return;
+            if (ran != null) StartArcane();
+            Say("If the error is still there, press \"Copy report\" and send it to your server's support channel.", Light);
+        }
 
-            waitingForGame = true;
-            stopWaiting = false;
-            fixButton.Text = "Skip";
-            fixButton.Enabled = true;
+        async Task<bool> PutSavesBack(BackupSet backup)
+        {
+            if (IsRunning("HogwartsLegacy")) { Say("The game is still running, so your saves were not put back yet. Quit it, then press \"Restore saves\" under \"More options\".", Gold); return false; }
             try
             {
-                var waited = Stopwatch.StartNew();
-                bool warned = false;
-                while (!IsRunning("HogwartsLegacy") && !stopWaiting)
-                {
-                    if (!warned && waited.Elapsed > TimeSpan.FromMinutes(3)) { warned = true; Say("The game has not started yet. Start it yourself from Steam / Epic.", Gold); }
-                    await Task.Delay(1500);
-                }
-                if (!stopWaiting) Say("The game is running. Quit it once the shaders have loaded.", Light);
-                var ran = Stopwatch.StartNew();
-                int gone = 0; // there can be a short gap between the bootstrapper and the actual game process
-                while (gone < 8 && !stopWaiting)
-                {
-                    await Task.Delay(1500);
-                    gone = IsRunning("HogwartsLegacy") ? 0 : gone + 1;
-                }
-
-                if (stopWaiting) { SetStep(5, State.Waiting); Say("You skipped the wait. Before joining, start the base game once and let the shaders load.", Gold); return; }
-                SetStep(5, State.Done);
-                Say("✔ Step 5: the game ran for " + Math.Max(1, (int)ran.Elapsed.TotalMinutes) + " min.", Good);
-                if (ran.Elapsed < TimeSpan.FromMinutes(1)) Say("That was very short. If you did not reach the main menu, start the base game once more.", Gold);
-                Say("Now start ArcaneMP and join the server.", Good);
-                Say("If the error is still there, press \"Read mod error\", then \"Copy report\", and send it to your server's support channel.", Light);
+                if (backup.SaveFiles().Count > 0) Say("✔ Saves put back: " + await Task.Run(() => backup.RestoreSaves(user)) + " file(s).", Good);
+                return true;
             }
-            finally { waitingForGame = false; fixButton.Text = FixText; }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ Putting the saves back failed: " + ModReader.Anonymize(e.Message, user), Bad); return false; }
         }
 
         // ---- Turn mods off / Turn mods back on ----
@@ -403,10 +490,12 @@ namespace ModFixer
                 : "This puts " + off + " turned-off mod(s) back into the game folder:\n   " + game.Mods + "\n\nContinue?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             output.Clear();
-            await SwitchMods(on == 0);
+            if (!await SwitchMods(on == 0)) return;
+            Say(on == 0 ? "Now start ArcaneMP and join the server." : "Now start the base game and load your character.", Light);
+            if (on > 0) Say("Before you join the ArcaneMP server again, close the game and press \"Turn mods back on\".", Gold);
         }
 
-        async Task SwitchMods(bool turnOn)
+        async Task<bool> SwitchMods(bool turnOn)
         {
             Func<int> work = () => turnOn ? ModSwitch.TurnOn(game) : ModSwitch.TurnOff(game);
             try
@@ -419,13 +508,13 @@ namespace ModFixer
                 Say("✔ " + n + (turnOn ? " mod(s) turned back on." : " mod(s) turned off."), Good);
                 int left = turnOn && Directory.Exists(ModSwitch.OffDir(game)) ? Directory.GetFileSystemEntries(ModSwitch.OffDir(game)).Length : 0;
                 if (left > 0) Say(left + " mod(s) were already in the game, so their other copies stayed here: " + ModSwitch.OffDir(game), Gold);
-                Say(turnOn ? "Now start ArcaneMP and join the server." : "Now start the base game and load your character.", Light);
-                if (!turnOn) Say("Before you join the ArcaneMP server again, close the game and press \"Turn mods back on\".", Gold);
+                return true;
             }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception)
             {
                 Say("✖ Moving the mods failed: " + ModReader.Anonymize(e.Message, user), Bad);
                 Say("Close every program that may be using the folder (game, ArcaneMP, antivirus), then press the button again. Mods that were already moved are not lost.", Bad);
+                return false;
             }
         }
 

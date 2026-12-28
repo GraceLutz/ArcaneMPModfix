@@ -14,16 +14,17 @@ Magyar változat: [ArcaneMPModsfixer](https://github.com/GraceLutz/ArcaneMPModsf
 
 ## How to use it
 
-1. Close the game and ArcaneMP, then start the program.
-2. It looks for the game (Steam, Epic, Xbox, on any drive) and for ArcaneMP. If it cannot find one of them, set its folder with **Browse**.
-3. Press **Automatic fix**. The program first shows what it is going to do and asks for confirmation.
-4. Start ArcaneMP and join the server.
+1. Start the program. It finds the game (Steam, Epic, Xbox, on any drive) and ArcaneMP by itself. If it cannot find one of them, set its folder with **Browse**.
+2. Press **Automatic fix**.
+3. Choose where you got the error:
+   - **On the ArcaneMP server:** the program fixes the mods and starts ArcaneMP.
+   - **In the base game (story):** it sets the mods aside, starts the game, and puts them back when you quit. Keep the program open until then.
 
-If you still get an error, press the button again: the program then offers the full repair.
+If you still get an error on the server, press the button again: the program then offers the full repair.
 
 ## What it does
 
-### Automatic fix
+### Automatic fix: server
 
 With `Error_ModStageFailed`, the mods are downloaded but never reach the game. The program reads the missing mods from `ArcaneMP.log` and copies them from:
 
@@ -45,19 +46,17 @@ It also creates the `Mods` folder if it is missing and clears the read-only flag
 2. Creates the `Phoenix\Mods` folder.
 3. Removes the `Hogwarts Legacy` folder from Documents. This includes the downloaded mods, so ArcaneMP downloads them again.
 4. Clears the read-only flag on the game folder.
-5. Starts the base game. Wait for the shaders to load, then quit.
+5. Starts the base game. Wait for the shaders to load, then quit. The program then puts your saves back and starts ArcaneMP.
 
-### Turn mods off and back on
+### Automatic fix: base game
 
-Use this if the base game shows this message when you load a character:
+This is for the message the base game shows when you load a character:
 
 ```text
 Your mods were unable to be deactivated. Please manually delete your mods in the Hogwarts Legacy game folder before trying to load the character.
 ```
 
-1. Quit the game and press **Turn mods off**. The program moves the content of `Phoenix\Mods` to `Phoenix\ModFixer-DisabledMods` beside it. Nothing is deleted.
-2. Start the base game and load the character.
-3. Before you join the ArcaneMP server again, press **Turn mods back on**.
+The program moves the content of `Phoenix\Mods` to `Phoenix\ModFixer-DisabledMods` beside it, starts the game, and puts everything back when you quit. Nothing is deleted. You can also do this by hand with **Turn mods off** under **More options**.
 
 ### Read mod error
 
@@ -71,7 +70,7 @@ Your story saves are in the AppData folder (`Saved\SaveGames`). That is why the 
 C:\Users\NAME\HogwartsLegacy_Backup
 ```
 
-**Restore saves** puts the saves back from there. Once everything works, you can delete this folder by hand.
+At the end the program puts your saves back from there by itself. If it was interrupted, use **Restore saves** under **More options**. Once everything works, you can delete this folder by hand.
 
 ## Status
 
