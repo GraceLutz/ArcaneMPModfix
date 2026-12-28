@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace ModFixer
+{
+    public sealed class LogResult
+    {
+        public string File;
+        public string ErrorCode;                                  // pl. Error_ModStageFailed (3)
+        public List<string> Problems = new List<string>();        // mod lines with errors or warnings
+        public List<string> Info = new List<string>();            // other mod lines
+        public List<string> ModIds = new List<string>();          // CurseForge project IDs from the log
+        public List<MissingMod> Missing = new List<MissingMod>(); // downloaded mods missing from Phoenix/Mods
+        public List<string> CacheRoots = new List<string>();      // path of the cache, if the log mentions it
+    }
+
+    /// <summary>Reads the mod error from ArcaneMP's log and lists the installed mods. Changes nothing.</summary>
+    public static class ModReader
+    {
+        static readonly Regex ModLine = new Regex(@"ModSync|ModLiveMount|ApplyModConfig|Error_Mod|CurseForge|required mod|blessed mod|staging|Phoenix[\\/]+Mods", RegexOptions.IgnoreCase);
+        static readonly Regex ProblemLine = new Regex(@"\[(error|critical|warning|warn)\]|fail|couldn't|could not|cannot|can't|Error_|denied|timed out", RegexOptions.IgnoreCase);
+        static readonly Regex Code = new Regex(@"returned\s+(Error_\w+(?:\s*\(\d+\))?)|(Error_Mod\w+(?:\s*\(\d+\))?)");
+        // A 5-8 digit number that is not part of a path, decimal, size or duration.
+        static readonly Regex ModId = new Regex(@"(?<![\w.\\/:-])(\d{5,8})(?![\w\\/:-]|\.\d|\s*(?:bytes?|[KMG]i?B|B|ms|s|sec)\b)", RegexOptions.IgnoreCase);
+
+        // Casual Professor Attire (1341446): Phoenix/Mods/CasualProfessorAttire is missing for installed file 6986408: ...
+        static readonly Regex MissingLine = new Regex(@"(?<name>\S.*?)\s*\((?<id>\d+)\):\s*Phoenix[\\/]Mods[\\/](?<folder>[^\\/:;]+?) is (?:(?!installed file).)*installed file (?<file>\d+)", RegexOptions.IgnoreCase);
+        static readonly Regex Prefix = new Regex(@"^(\s*\[[^\]]*\])+\s*");
+        static readonly Regex CacheRoot = new Regex(@"[A-Za-z]:[\\/][^'""<>|*?\r\n]*?[\\/]87986(?=[\\/'""\s]|$)");
+
+        public static LogResult ReadLogs(string arcaneDir)
+        {
+            if (arcaneDir == null) return null;
+            string main = ArcaneLocator.LogPath(arcaneDir);
+            LogResult first = null;
+            // The log rotates at 10 MB, so the error may be in the previous file.
+            foreach (string f in new[] { main, Path.Combine(Path.GetDirectoryName(main), "ArcaneMP.1.log") })
+            {
+                if (!File.Exists(f)) continue;
+                LogResult r = Parse(ReadShared(f));
+                r.File = f;
+                if (r.Problems.Count > 0) return r;
+                first = first ?? r;
+            }
+            return first;
+        }
+
+        public static LogResult Parse(IEnumerable<string> lines)
+        {
+            var r = new LogResult();
+            // A log can reach 10 MB, so the expensive expressions only run on lines that may match.
+            var problems = new LatestLines(); var info = new LatestLines(); var ids = new LatestLines();
+            var missingById = new Dictionary<string, MissingMod>();
+            foreach (string raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.Contains(ModStager.CurseForgeGameId))
+                {
+                    Match cache = CacheRoot.Match(line);
+                    if (cache.Success && !r.CacheRoots.Contains(cache.Value)) r.CacheRoots.Add(cache.Value);
+                }
+                if (!ModLine.IsMatch(line)) continue;
+
+                List<Match> missing = line.IndexOf("installed file", StringComparison.OrdinalIgnoreCase) < 0 ? new List<Match>() : MissingLine.Matches(Prefix.Replace(line, "")).Cast<Match>().ToList();
+                foreach (Match m in missing)
+                {
+                    missingById[m.Groups["id"].Value] = new MissingMod { Name = Regex.Replace(m.Groups["name"].Value, @"^.*(?:;|mod\(s\):?)\s*", ""), Id = m.Groups["id"].Value, Folder = m.Groups["folder"].Value, FileId = m.Groups["file"].Value };
+                }
+                if (missing.Count > 0 && !Code.IsMatch(line)) continue; // these are summarised separately
+                bool problem = ProblemLine.IsMatch(line);
+                (problem ? problems : info).Add(Stamp.Replace(line, ""), line);
+
+                Match code = Code.Match(line);
+                if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
+                foreach (Match id in ModId.Matches(line)) ids.Add(id.Groups[1].Value, id.Groups[1].Value);
+            }
+            r.Problems = problems.Last(MaxLines);
+            r.Info = info.Last(5);
+            r.ModIds = ids.Last(200);
+            r.Missing = missingById.Values.ToList();
+            return r;
+        }
+
+        static readonly Regex Stamp = new Regex(@"^(\[[\d:., \-T]+\]\s*)+");
+
+        /// <summary>Keeps only the last of repeated lines (ignoring the timestamp), in order of appearance.</summary>
+        sealed class LatestLines
+        {
+            readonly Dictionary<string, KeyValuePair<int, string>> items = new Dictionary<string, KeyValuePair<int, string>>();
+            int count;
+
+            public void Add(string key, string line) { items[key] = new KeyValuePair<int, string>(count++, line); }
+
+            public List<string> Last(int max) { return items.Values.OrderByDescending(v => v.Key).Take(max).OrderBy(v => v.Key).Select(v => v.Value).ToList(); }
+        }
+
+        internal static IEnumerable<string> ReadShared(string file)
+        {
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
+                for (string l; (l = sr.ReadLine()) != null;) yield return l;
+        }
+
+        /// <summary>Name, version and size of the mods in the Mods folder.</summary>
+        public static List<string> ListMods(string modsDir)
+        {
+            var result = new List<string>();
+            if (!Directory.Exists(modsDir)) return result;
+            foreach (string dir in Directory.GetDirectories(modsDir).OrderBy(d => d))
+            {
+                string name = Path.GetFileName(dir);
+                try
+                {
+                    if (name == ModStager.CurseForgeGameId)
+                    {
+                        result.Add(name + "  -  cache of downloaded mods: " + Directory.GetDirectories(dir).Length + " mod(s)  (" + FileOps.HumanSize(FileOps.Measure(dir).Bytes) + ")");
+                        continue;
+                    }
+                    string plugin = Directory.GetFiles(dir, "*.uplugin", SearchOption.AllDirectories).FirstOrDefault();
+                    string size = FileOps.HumanSize(FileOps.Measure(dir).Bytes);
+                    if (plugin == null) { result.Add(name + "  (" + size + ", no .uplugin file inside, may be incomplete)"); continue; }
+                    string json = File.ReadAllText(plugin);
+                    string friendly = Field(json, "FriendlyName") ?? Path.GetFileNameWithoutExtension(plugin);
+                    string version = Field(json, "VersionName");
+                    result.Add(name + "  -  " + friendly + (string.IsNullOrEmpty(version) ? "" : " " + version) + "  (" + size + ")");
+                }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { result.Add(name + "  (cannot be read: " + e.Message + ")"); }
+            }
+            return result;
+        }
+
+        static string Field(string json, string key)
+        {
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+            return m.Success && m.Groups[1].Value.Length > 0 ? m.Groups[1].Value : null;
+        }
+
+        /// <summary>The full report that can be sent in. It does not contain the user name.</summary>
+        public static string BuildReport(UserFolders user, GameInstall game, string arcaneDir)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("=== MOD ERROR REPORT (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ") ===");
+
+            LogResult log = null;
+            string logError = null;
+            try { log = ReadLogs(arcaneDir); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
+
+            if (logError != null) sb.AppendLine("The log cannot be read: " + logError);
+            else if (arcaneDir == null) sb.AppendLine("The ArcaneMP folder was not found, so the log cannot be read. Use the Browse button above to select the folder that contains ArcaneMPLauncher.exe.");
+            else if (log == null) sb.AppendLine("There is no log file here: " + ArcaneLocator.LogPath(arcaneDir));
+            else
+            {
+                sb.AppendLine("Log: " + log.File);
+                sb.AppendLine("Last error code: " + (log.ErrorCode ?? "none in the log"));
+                string hint = Explain(log);
+                if (hint != null) sb.AppendLine("Meaning: " + hint);
+                sb.AppendLine();
+                if (log.Missing.Count > 0) AppendMissing(sb, log, user, game);
+                else sb.AppendLine("Mod IDs in the log (CurseForge): " + (log.ModIds.Count == 0 ? "none found" : string.Join(", ", log.ModIds)));
+                Section(sb, "Mod errors in the log", log.Problems, "no mod errors in the log");
+                if (log.Info.Count > 0) Section(sb, "Other mod lines", log.Info, "");
+            }
+
+            if (game != null)
+            {
+                Section(sb, "Mods in " + game.Mods, ListMods(game.Mods), Directory.Exists(game.Mods) ? "the folder is empty" : "the folder does not exist");
+                foreach (string stray in GameLocator.StrayModsFolders(game))
+                    Section(sb, "MISPLACED mods (the fix moves them to the game): " + stray, ListMods(stray), "");
+                sb.AppendLine();
+                AppendSpace(sb, "game", game.Root);
+            }
+            string docMods = Path.Combine(user.DocumentsGame, "Mods");
+            if (Directory.Exists(docMods)) Section(sb, "Mods in " + docMods, ListMods(docMods), "the folder is empty");
+            AppendSpace(sb, "Documents", user.Documents);
+
+            if (ControlledFolderAccessOn())
+            {
+                sb.AppendLine();
+                sb.AppendLine("WARNING: Windows \"Controlled folder access\" (ransomware protection) is ON.");
+                sb.AppendLine("It can block mods from being installed. Allow ArcaneMPLauncher.exe and HogwartsLegacy.exe there:");
+                sb.AppendLine("Windows Security > Virus & threat protection > Ransomware protection.");
+            }
+            return Anonymize(sb.ToString(), user);
+        }
+
+        static void AppendMissing(StringBuilder sb, LogResult log, UserFolders user, GameInstall game)
+        {
+            const int shown = 8;
+            sb.AppendLine("Missing mods according to the log: " + log.Missing.Count);
+            foreach (MissingMod m in log.Missing.Take(shown)) sb.AppendLine("  " + m.Name + " (" + m.Id + ")  ->  Phoenix\\Mods\\" + m.Folder);
+            if (log.Missing.Count > shown) sb.AppendLine("  ... and " + (log.Missing.Count - shown) + " more");
+            if (game == null) return;
+
+            StagePlan plan = ModStager.Plan(log, user, game);
+            sb.AppendLine("Downloaded, only need to be copied: " + plan.ToCopy.Count + " (" + FileOps.HumanSize(plan.Bytes) + ")");
+            sb.AppendLine("Already in place: " + plan.AlreadyInPlace + ", not downloaded: " + plan.NotDownloaded.Count);
+        }
+
+        public static string Explain(LogResult log)
+        {
+            string all = string.Join("\n", log.Problems);
+            Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
+            if (has(@"disk space|not enough space|no space")) return "there is not enough free space on the drive. Free up some space, the repair cannot help with this.";
+            if (has(@"unstage queue|mods to remove on the next start")) return "ArcaneMP could not write the list of mods to remove.";
+            if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "the downloaded mods never reached the game's Phoenix\\Mods folder. The automatic fix puts them there.";
+            if (has(@"timed out|did not answer|no download progress")) return "CurseForge did not answer or the download stalled. Try again later as well.";
+            return null;
+        }
+
+        const int MaxLines = 10; // so the report fits into a chat message
+
+        static void Section(StringBuilder sb, string title, List<string> lines, string empty)
+        {
+            sb.AppendLine();
+            sb.AppendLine(title + ":");
+            if (lines.Count == 0) sb.AppendLine("  " + empty);
+            foreach (string l in lines.Take(MaxLines)) sb.AppendLine("  " + (l.Length > 400 ? l.Substring(0, 400) + "..." : l));
+            if (lines.Count > MaxLines) sb.AppendLine("  ... and " + (lines.Count - MaxLines) + " more");
+        }
+
+        static void AppendSpace(StringBuilder sb, string what, string path)
+        {
+            try { sb.AppendLine("Free space (" + what + "): " + FileOps.HumanSize(new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace)); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+        }
+
+        static bool ControlledFolderAccessOn()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access"))
+                    return k != null && Convert.ToInt32(k.GetValue("EnableControlledFolderAccess", 0)) == 1;
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is InvalidCastException || e is FormatException) { return false; }
+        }
+
+        public static string Anonymize(string text, UserFolders user)
+        {
+            foreach (string sep in new[] { @"\", @"\\", "/" })
+                text = Regex.Replace(text, Regex.Escape(user.Profile.Replace(@"\", sep)), "%USERPROFILE%", RegexOptions.IgnoreCase);
+            return text;
+        }
+    }
+}
