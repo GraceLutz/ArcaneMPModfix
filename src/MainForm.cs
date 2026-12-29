@@ -184,7 +184,7 @@ namespace ModFixer
 
         /// <summary>
         /// The single main button. Asks only where the error came from, then does everything by itself: repairs or sets aside the mods,
-        /// starts the right program, and puts the mods back when they are needed again. Nothing is deleted.
+        /// starts the right program, and puts the mods back when they are needed again. Only old, redundant mod copies are deleted.
         /// </summary>
         async Task AutoFix()
         {
@@ -198,14 +198,16 @@ namespace ModFixer
 
         async Task FixForServer()
         {
-            if (serverFixed) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
+            if (serverFixed && OldMods.Shortage(log, user, game) == null) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
             Say("=== AUTOMATIC FIX: SERVER ===", Gold);
             if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
 
-            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
+            await DeleteOldMods(log);
+            StagePlan plan = await Task.Run(() => ModStager.Plan(log, user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
             var backup = BackupSet.New(user);
             if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_conflicts")))) return;
@@ -214,9 +216,27 @@ namespace ModFixer
                 : ModSwitch.On(game).Count > 0 ? "the downloaded mods are already in place" : "no downloaded mods to copy, ArcaneMP will download them")) return;
 
             if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod(s) are not downloaded yet, ArcaneMP will download them when you join.", Gold);
+            if (OldMods.Shortage(log, user, game) != null) await DeleteOldMods(log);
+            string shortage = OldMods.Shortage(log, user, game);
+            if (shortage != null)
+            {
+                Say("Not enough free space: " + shortage, Bad);
+                Info("There is still not enough free space for the mods.\n\n" + shortage + "\n\nDelete or move something from this drive (Windows Settings > System > Storage shows what takes up the space), then press \"Automatic fix\" again.", MessageBoxIcon.Warning);
+                return;
+            }
             serverFixed = true;
             StartArcane();
             Say("If you get an error again, press \"Automatic fix\" once more.", Light);
+        }
+
+        async Task DeleteOldMods(LogResult log)
+        {
+            Say("Deleting old mod copies...", Dim);
+            OldMods.Result r;
+            try { r = await Task.Run(() => OldMods.Delete(OldMods.Find(log, user, game))); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("The old mod copies could not be checked: " + ModReader.Anonymize(e.Message, user), Gold); return; }
+            if (r.Deleted > 0) Say("✔ Old mod copies deleted: " + r.Deleted + " (" + FileOps.HumanSize(r.Bytes) + " freed)", Good);
+            if (r.Failed > 0) Say(r.Failed + " old mod copies could not be deleted, a program is using them.", Gold);
         }
 
         bool playingBaseGame;
@@ -340,6 +360,9 @@ namespace ModFixer
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
+            string cache = Path.Combine(user.DocumentsGame, "Mods", ModStager.CurseForgeGameId);
+            bool tight = await Task.Run(() => OldMods.TooTightToKeep(cache, log, user, game));
             string question = intro + "The full repair will:\n\n"
                 + "• Move these folders to a backup:\n   " + user.AppDataGame + "\n   " + user.DocumentsGame + "\n"
                 + "• Create this folder if missing: " + game.Mods + "\n"
@@ -347,7 +370,8 @@ namespace ModFixer
                 + "• Clear the read-only flag in: " + game.Root + "\n"
                 + "• Start the base game.\n\n"
                 + "Your story saves and settings are in these folders too. They are not deleted, they go here:\n   " + backup.Dir + "\n\n"
-                + "The downloaded mods also go to the backup, so ArcaneMP will download them again.\n\n"
+                + (tight ? "There is not enough free space to keep the downloaded mods as well, so they are DELETED and ArcaneMP will download them again.\n\n"
+                    : "The downloaded mods also go to the backup, so ArcaneMP will download them again.\n\n")
                 + "At the end the program puts your saves back by itself.\n\nContinue?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -355,10 +379,10 @@ namespace ModFixer
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             await ReadReport(); // must be read before AppData is removed, some of it would be gone afterwards
             string report = lastReport;
-            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
             output.Clear(); // the report is saved to the backup and "Copy report" still includes it
             Say("=== FULL REPAIR ===", Gold);
 
+            await DeleteOldMods(log);
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
             if (!await Step(2, () =>
             {
@@ -369,7 +393,11 @@ namespace ModFixer
                 catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); broken = ModSwitch.SetAside(game, suspects); }
                 return prepared + (broken > 0 ? ". Broken mods set aside: " + broken : "");
             })) return;
-            if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
+            if (!await Step(3, () =>
+            {
+                if (tight) OldMods.Delete(new[] { cache });
+                return MoveAway(user.DocumentsGame, backup.Documents);
+            })) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "mod-error-report.txt"), report, new System.Text.UTF8Encoding(true));
             await FirstLaunch(backup);

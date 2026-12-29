@@ -12,6 +12,8 @@ namespace ModFixer
 
         public static string OffDir(GameInstall game) { return Path.Combine(game.Phoenix, "ModFixer-DisabledMods"); } // same name in both language versions of this program
 
+        internal static string OldDir(GameInstall game) { return Path.Combine(OffDir(game), OldCopies); }
+
         public static List<string> On(GameInstall game) { return Names(game.Mods); }
 
         /// <summary>Turned-off mods that are not in Phoenix\Mods right now.</summary>

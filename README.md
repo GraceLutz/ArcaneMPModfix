@@ -6,6 +6,7 @@ A Windows program for mod install errors when joining an ArcaneMP server, for ex
 ApplyModConfig returned Error_ModStageFailed (3) staging 153 required mod(s)
 Couldn't install required mod(s): ...
 Couldn't copy ... into ...\Phoenix\Mods\...: ... is open in ArcaneMP Launcher.
+Not enough disk space for ...: needs 305 MB, 237 MB free in ...
 ```
 
 **Download:** [HogwartsLegacy-ModFixer.exe](https://github.com/GraceLutz/ArcaneMPModfix/raw/main/HogwartsLegacy-ModFixer.exe). No installation needed. Requires Windows 10 or 11.
@@ -40,15 +41,17 @@ to:
 ...\Hogwarts Legacy\Phoenix\Mods\<mod name>
 ```
 
-It also creates the `Mods` folder if it is missing and clears the read-only flag. Nothing is deleted, and the mods do not have to be downloaded again. It works when the game is not on drive C: too; a misplaced `Phoenix\Mods` left on C: is moved to the game.
+It also creates the `Mods` folder if it is missing and clears the read-only flag. The mods do not have to be downloaded again. It works when the game is not on drive C: too; a misplaced `Phoenix\Mods` left on C: is moved to the game.
 
 If the game or ArcaneMP is still running (even stuck in the background), the program asks and then closes it, because it keeps the mod files open. Half-copied mod folders are replaced with complete copies.
+
+To make room, it deletes old, redundant mod copies: outdated downloads and mods left in the backups of earlier repairs. It only deletes a copy if the same or a newer one exists. Your saves are not touched. If there is still not enough space, it tells you which drive is full and how much is needed.
 
 ### Full repair (5 steps)
 
 1. Removes the `Hogwarts Legacy` folder from AppData\Local.
 2. Creates the `Phoenix\Mods` folder and sets broken mods aside in `Phoenix\ModFixer-DisabledMods\_old`.
-3. Removes the `Hogwarts Legacy` folder from Documents. This includes the downloaded mods, so ArcaneMP downloads them again.
+3. Removes the `Hogwarts Legacy` folder from Documents. This includes the downloaded mods, so ArcaneMP downloads them again. If there is no room to back up the downloaded mods, the program says so first and deletes them.
 4. Clears the read-only flag on the game folder.
 5. Starts the base game. Wait for the shaders to load, then quit. The program then puts your saves back and starts ArcaneMP.
 

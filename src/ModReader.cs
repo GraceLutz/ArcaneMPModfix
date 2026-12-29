@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -18,12 +19,16 @@ namespace ModFixer
         public List<MissingMod> Missing = new List<MissingMod>(); // downloaded mods missing from Phoenix/Mods
         public List<string> Blocked = new List<string>();         // mod folders ArcaneMP could not replace
         public List<string> CacheRoots = new List<string>();      // path of the cache, if the log mentions it
+        public bool DiskFull;                                     // set when the last attempt ran out of disk space
+        public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // downloads that did not fit
     }
+
+    public sealed class SpaceNeed { public string Name, Dir, Id; public long Bytes; public decimal FileId; }
 
     /// <summary>Reads the mod error from ArcaneMP's log and lists the installed mods. Changes nothing.</summary>
     public static class ModReader
     {
-        static readonly Regex ModLine = new Regex(@"ModSync|ModLiveMount|ApplyModConfig|Error_Mod|CurseForge|required mod|blessed mod|staging|Phoenix[\\/]+Mods", RegexOptions.IgnoreCase);
+        static readonly Regex ModLine = new Regex(@"ModSync|ModLiveMount|ApplyModConfig|Error_Mod|CurseForge|required mod|blessed mod|staging|disk space|Phoenix[\\/]+Mods", RegexOptions.IgnoreCase);
         static readonly Regex ProblemLine = new Regex(@"\[(error|critical|warning|warn)\]|fail|couldn't|could not|cannot|can't|Error_|denied|timed out", RegexOptions.IgnoreCase);
         static readonly Regex Code = new Regex(@"returned\s+(Error_\w+(?:\s*\(\d+\))?)|(Error_Mod\w+(?:\s*\(\d+\))?)");
         // A 5-8 digit number that is not part of a path, decimal, size or duration.
@@ -33,6 +38,10 @@ namespace ModFixer
         static readonly Regex MissingLine = new Regex(@"(?<name>\S.*?)\s*\((?<id>\d+)\):\s*Phoenix[\\/]Mods[\\/](?<folder>[^\\/:;]+?) is (?:(?!installed file).)*installed file (?<file>\d+)", RegexOptions.IgnoreCase);
         // Couldn't copy Casual Professor Attire into C:\...\Phoenix\Mods\CasualProfessorAttire: ... is open in ArcaneMP Launcher.
         static readonly Regex BlockedCopy = new Regex(@"couldn't copy [^;]*?[\\/]Phoenix[\\/]+Mods[\\/]+(?<folder>[^\\/:;]+):", RegexOptions.IgnoreCase);
+        // Not enough disk space for Female Face 1 Edit: needs 305 MB, 237 MB free in C:/Users/.../Mods/87986
+        static readonly Regex NoRoom = new Regex(@"not enough disk space for (?<name>.+?): needs (?<size>\d+(?:[.,]\d+)?) (?<unit>[KMGT])i?B.*? free in (?<dir>[A-Za-z]:[\\/][^;""<>|*?]*)", RegexOptions.IgnoreCase);
+        // Female Face 1 Edit (1229345): failed, latest file 6352540, installed none, not enough disk space, ...
+        static readonly Regex NoRoomId = new Regex(@"\((?<id>\d+)\): failed, latest file (?<file>\d+),[^;]*?not enough disk space", RegexOptions.IgnoreCase);
         static readonly Regex Prefix = new Regex(@"^(\s*\[[^\]]*\])+\s*");
         static readonly Regex CacheRoot = new Regex(@"[A-Za-z]:[\\/][^'""<>|*?\r\n]*?[\\/]87986(?=[\\/'""\s]|$)");
 
@@ -79,11 +88,12 @@ namespace ModFixer
                     missingById[m.Groups["id"].Value] = new MissingMod { Name = Regex.Replace(m.Groups["name"].Value, @"^.*(?:;|mod\(s\):?)\s*", ""), Id = m.Groups["id"].Value, Folder = m.Groups["folder"].Value, FileId = m.Groups["file"].Value };
                 }
                 if (missing.Count > 0 && !Code.IsMatch(line)) continue; // these are summarised separately
-                bool problem = ProblemLine.IsMatch(line);
+                bool problem = ProblemLine.IsMatch(line) || line.IndexOf("not enough disk space", StringComparison.OrdinalIgnoreCase) >= 0;
                 (problem ? problems : info).Add(Stamp.Replace(line, ""), line);
 
                 Match code = Code.Match(line);
                 if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
+                ReadSpace(line, r);
                 foreach (Match id in ModId.Matches(line)) ids.Add(id.Groups[1].Value, id.Groups[1].Value);
             }
             r.Problems = problems.Last(MaxLines);
@@ -91,6 +101,26 @@ namespace ModFixer
             r.ModIds = ids.Last(200);
             r.Missing = missingById.Values.ToList();
             return r;
+        }
+
+        static void ReadSpace(string line, LogResult r)
+        {
+            bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
+            if (!full && line.IndexOf("ApplyModConfig returned", StringComparison.OrdinalIgnoreCase) >= 0) { r.DiskFull = false; r.NoSpace.Clear(); } // a later attempt got past the downloads
+            if (!full) return;
+            r.DiskFull = true;
+            foreach (Match m in NoRoom.Matches(line))
+            {
+                string name = m.Groups["name"].Value;
+                double size = double.Parse(m.Groups["size"].Value.Replace(',', '.'), CultureInfo.InvariantCulture);
+                r.NoSpace.RemoveAll(n => n.Name == name);
+                r.NoSpace.Add(new SpaceNeed { Name = name, Dir = m.Groups["dir"].Value.Trim(), Bytes = (long)(size * Math.Pow(1024, "KMGT".IndexOf(char.ToUpperInvariant(m.Groups["unit"].Value[0])) + 1)) });
+            }
+            foreach (Match m in NoRoomId.Matches(line))
+            {
+                SpaceNeed need = r.NoSpace.LastOrDefault(n => n.Id == null && line.Substring(0, m.Index).TrimEnd().EndsWith(n.Name, StringComparison.Ordinal));
+                if (need != null) { need.Id = m.Groups["id"].Value; need.FileId = decimal.Parse(m.Groups["file"].Value); }
+            }
         }
 
         static readonly Regex Stamp = new Regex(@"^(\[[\d:., \-T]+\]\s*)+");
@@ -164,7 +194,7 @@ namespace ModFixer
             else
             {
                 sb.AppendLine("Log: " + log.File);
-                sb.AppendLine("Last error code: " + (log.ErrorCode ?? "none in the log"));
+                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.ErrorCode ?? "none in the log"));
                 string hint = Explain(log);
                 if (hint != null) sb.AppendLine("Meaning: " + hint);
                 sb.AppendLine();
@@ -185,6 +215,8 @@ namespace ModFixer
                     Section(sb, "MISPLACED mods (the fix moves them to the game): " + stray, ListMods(stray), "");
                 sb.AppendLine();
                 AppendSpace(sb, "game", game.Root);
+                List<string> old = OldMods.Find(log, user, game);
+                if (old.Count > 0) sb.AppendLine("Old mod copies the automatic fix can delete: " + old.Count + " (" + FileOps.HumanSize(old.Sum(o => FileOps.Measure(o).Bytes)) + ")");
             }
             string docMods = Path.Combine(user.DocumentsGame, "Mods");
             if (Directory.Exists(docMods)) Section(sb, "Mods in " + docMods, ListMods(docMods), "the folder is empty");
@@ -217,7 +249,7 @@ namespace ModFixer
         {
             string all = string.Join("\n", log.Problems);
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
-            if (has(@"disk space|not enough space|no space")) return "there is not enough free space on the drive. Free up some space, the repair cannot help with this.";
+            if (log.DiskFull) return "the drive is full, so a mod could not be downloaded. The automatic fix deletes the old mod copies to make room.";
             if (has(@"unstage queue|mods to remove on the next start")) return "ArcaneMP could not write the list of mods to remove.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "ArcaneMP still had the mod files open, so replacing them stopped halfway. The automatic fix closes ArcaneMP and completes these mods.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "the downloaded mods never reached the game's Phoenix\\Mods folder. The automatic fix puts them there.";
