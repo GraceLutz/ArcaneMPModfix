@@ -4,6 +4,8 @@ A Windows program for mod install errors when joining an ArcaneMP server, for ex
 
 ```text
 ApplyModConfig returned Error_ModStageFailed (3) staging 153 required mod(s)
+Couldn't install required mod(s): ...
+Couldn't copy ... into ...\Phoenix\Mods\...: ... is open in ArcaneMP Launcher.
 ```
 
 **Download:** [HogwartsLegacy-ModFixer.exe](https://github.com/GraceLutz/ArcaneMPModfix/raw/main/HogwartsLegacy-ModFixer.exe). No installation needed. Requires Windows 10 or 11.
@@ -40,10 +42,12 @@ to:
 
 It also creates the `Mods` folder if it is missing and clears the read-only flag. Nothing is deleted, and the mods do not have to be downloaded again. It works when the game is not on drive C: too; a misplaced `Phoenix\Mods` left on C: is moved to the game.
 
+If the game or ArcaneMP is still running (even stuck in the background), the program asks and then closes it, because it keeps the mod files open. Half-copied mod folders are replaced with complete copies.
+
 ### Full repair (5 steps)
 
 1. Removes the `Hogwarts Legacy` folder from AppData\Local.
-2. Creates the `Phoenix\Mods` folder.
+2. Creates the `Phoenix\Mods` folder and sets broken mods aside in `Phoenix\ModFixer-DisabledMods\_old`.
 3. Removes the `Hogwarts Legacy` folder from Documents. This includes the downloaded mods, so ArcaneMP downloads them again.
 4. Clears the read-only flag on the game folder.
 5. Starts the base game. Wait for the shaders to load, then quit. The program then puts your saves back and starts ArcaneMP.

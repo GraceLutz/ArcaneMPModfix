@@ -43,6 +43,18 @@ namespace ModFixer
             return names.Count;
         }
 
+        /// <summary>Sets mods aside for good, so that ArcaneMP can install them from scratch.</summary>
+        public static int SetAside(GameInstall game, IEnumerable<string> names)
+        {
+            List<string> present = names.Where(n => Exists(Path.Combine(game.Mods, n))).ToList();
+            string old = Path.Combine(OffDir(game), OldCopies, DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+            foreach (string name in present) Move(Path.Combine(game.Mods, name), Path.Combine(old, name));
+            return present.Count;
+        }
+
+        /// <summary>Turned-off copies that stayed because the game already had these mods.</summary>
+        public static int LeftOver(GameInstall game) { return Names(OffDir(game)).Count; }
+
         public static void Prepare(GameInstall game)
         {
             Directory.CreateDirectory(OffDir(game));

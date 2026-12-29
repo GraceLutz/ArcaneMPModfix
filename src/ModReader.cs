@@ -16,6 +16,7 @@ namespace ModFixer
         public List<string> Info = new List<string>();            // other mod lines
         public List<string> ModIds = new List<string>();          // CurseForge project IDs from the log
         public List<MissingMod> Missing = new List<MissingMod>(); // downloaded mods missing from Phoenix/Mods
+        public List<string> Blocked = new List<string>();         // mod folders ArcaneMP could not replace
         public List<string> CacheRoots = new List<string>();      // path of the cache, if the log mentions it
     }
 
@@ -30,6 +31,8 @@ namespace ModFixer
 
         // Casual Professor Attire (1341446): Phoenix/Mods/CasualProfessorAttire is missing for installed file 6986408: ...
         static readonly Regex MissingLine = new Regex(@"(?<name>\S.*?)\s*\((?<id>\d+)\):\s*Phoenix[\\/]Mods[\\/](?<folder>[^\\/:;]+?) is (?:(?!installed file).)*installed file (?<file>\d+)", RegexOptions.IgnoreCase);
+        // Couldn't copy Casual Professor Attire into C:\...\Phoenix\Mods\CasualProfessorAttire: ... is open in ArcaneMP Launcher.
+        static readonly Regex BlockedCopy = new Regex(@"couldn't copy [^;]*?[\\/]Phoenix[\\/]+Mods[\\/]+(?<folder>[^\\/:;]+):", RegexOptions.IgnoreCase);
         static readonly Regex Prefix = new Regex(@"^(\s*\[[^\]]*\])+\s*");
         static readonly Regex CacheRoot = new Regex(@"[A-Za-z]:[\\/][^'""<>|*?\r\n]*?[\\/]87986(?=[\\/'""\s]|$)");
 
@@ -65,6 +68,10 @@ namespace ModFixer
                     if (cache.Success && !r.CacheRoots.Contains(cache.Value)) r.CacheRoots.Add(cache.Value);
                 }
                 if (!ModLine.IsMatch(line)) continue;
+
+                if (line.IndexOf("copy", StringComparison.OrdinalIgnoreCase) >= 0)
+                    foreach (Match m in BlockedCopy.Matches(line))
+                        if (!r.Blocked.Contains(m.Groups["folder"].Value)) r.Blocked.Add(m.Groups["folder"].Value);
 
                 List<Match> missing = line.IndexOf("installed file", StringComparison.OrdinalIgnoreCase) < 0 ? new List<Match>() : MissingLine.Matches(Prefix.Replace(line, "")).Cast<Match>().ToList();
                 foreach (Match m in missing)
@@ -196,7 +203,7 @@ namespace ModFixer
         static void AppendMissing(StringBuilder sb, LogResult log, UserFolders user, GameInstall game)
         {
             const int shown = 8;
-            sb.AppendLine("Missing mods according to the log: " + log.Missing.Count);
+            sb.AppendLine("Missing or incomplete mods according to the log: " + log.Missing.Count);
             foreach (MissingMod m in log.Missing.Take(shown)) sb.AppendLine("  " + m.Name + " (" + m.Id + ")  ->  Phoenix\\Mods\\" + m.Folder);
             if (log.Missing.Count > shown) sb.AppendLine("  ... and " + (log.Missing.Count - shown) + " more");
             if (game == null) return;
@@ -212,6 +219,7 @@ namespace ModFixer
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (has(@"disk space|not enough space|no space")) return "there is not enough free space on the drive. Free up some space, the repair cannot help with this.";
             if (has(@"unstage queue|mods to remove on the next start")) return "ArcaneMP could not write the list of mods to remove.";
+            if (log.Blocked.Count > 0 && has(@"is open in")) return "ArcaneMP still had the mod files open, so replacing them stopped halfway. The automatic fix closes ArcaneMP and completes these mods.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "the downloaded mods never reached the game's Phoenix\\Mods folder. The automatic fix puts them there.";
             if (has(@"timed out|did not answer|no download progress")) return "CurseForge did not answer or the download stalled. Try again later as well.";
             return null;

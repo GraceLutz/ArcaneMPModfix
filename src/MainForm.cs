@@ -190,7 +190,7 @@ namespace ModFixer
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             DialogResult where = AskWhere();
-            if (where == DialogResult.Cancel || !WaitUntilClosed()) return;
+            if (where == DialogResult.Cancel || !await CloseRunning()) return;
             if (where == DialogResult.Yes) await FixForServer(); else await PlayBaseGame();
         }
 
@@ -336,7 +336,7 @@ namespace ModFixer
         async Task FullFix(string intro)
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
-            if (!WaitUntilClosed()) return;
+            if (!await CloseRunning()) return;
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -355,11 +355,20 @@ namespace ModFixer
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             await ReadReport(); // must be read before AppData is removed, some of it would be gone afterwards
             string report = lastReport;
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
             output.Clear(); // the report is saved to the backup and "Copy report" still includes it
             Say("=== FULL REPAIR ===", Gold);
 
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
-            if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_conflicts")))) return;
+            if (!await Step(2, () =>
+            {
+                string prepared = PrepareMods(strays, Path.Combine(backup.Dir, "Mods_conflicts"));
+                List<string> suspects = ModStager.Suspects(log, game);
+                int broken;
+                try { broken = ModSwitch.SetAside(game, suspects); }
+                catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); broken = ModSwitch.SetAside(game, suspects); }
+                return prepared + (broken > 0 ? ". Broken mods set aside: " + broken : "");
+            })) return;
             if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "mod-error-report.txt"), report, new System.Text.UTF8Encoding(true));
@@ -481,7 +490,7 @@ namespace ModFixer
         async Task ToggleMods()
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
-            if (!WaitUntilClosed()) return;
+            if (!await CloseRunning()) return;
             int on = ModSwitch.On(game).Count, off = ModSwitch.Off(game).Count;
             if (on == 0 && off == 0) { Info("There are no mods in this folder, so there is nothing to turn off:\n" + game.Mods, MessageBoxIcon.Information); return; }
 
@@ -506,7 +515,7 @@ namespace ModFixer
                     catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); return work(); }
                 });
                 Say("✔ " + n + (turnOn ? " mod(s) turned back on." : " mod(s) turned off."), Good);
-                int left = turnOn && Directory.Exists(ModSwitch.OffDir(game)) ? Directory.GetFileSystemEntries(ModSwitch.OffDir(game)).Length : 0;
+                int left = turnOn ? ModSwitch.LeftOver(game) : 0;
                 if (left > 0) Say(left + " mod(s) were already in the game, so their other copies stayed here: " + ModSwitch.OffDir(game), Gold);
                 return true;
             }
@@ -530,7 +539,7 @@ namespace ModFixer
         {
             List<BackupSet> sets = await Task.Run(() => BackupSet.WithSaves(user));
             if (sets.Count == 0) { Info("There are no saves to restore in the backups.", MessageBoxIcon.Information); return; }
-            if (!WaitUntilClosed()) return;
+            if (!await CloseRunning()) return;
             BackupSet chosen = ChooseBackup(sets);
             if (chosen == null) return;
             try
@@ -565,14 +574,34 @@ namespace ModFixer
 
         // ---- Helpers ----
 
-        bool WaitUntilClosed()
+        /// <summary>Closes the game and ArcaneMP after asking. Politely first, by force if they do not react.</summary>
+        async Task<bool> CloseRunning()
         {
+            string[] running = BlockingProcesses.Where(IsRunning).ToArray();
+            if (running.Length == 0) return true;
+            if (MessageBox.Show(this, "This is still running: " + string.Join(", ", running) + "\n\nIt keeps the mod files open, so it has to be closed. Anything not saved in the game is lost.\n\nClose it now?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return false;
+
+            Say("Closing the game and ArcaneMP...", Light);
+            await Task.Run(() => { foreach (string name in running) Close(name); });
             while (true)
             {
-                string[] running = BlockingProcesses.Where(IsRunning).ToArray();
+                running = BlockingProcesses.Where(IsRunning).ToArray();
                 if (running.Length == 0) return true;
-                if (MessageBox.Show(this, "Close this first: " + string.Join(", ", running) + "\n\nPress Retry once it is closed.", Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return false;
+                if (MessageBox.Show(this, "Could not close it: " + string.Join(", ", running) + "\n\nClose it yourself (in Task Manager if needed), then press Retry.", Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return false;
             }
+        }
+
+        static void Close(string name)
+        {
+            foreach (Process p in Process.GetProcessesByName(name))
+                using (p)
+                    try
+                    {
+                        if (p.CloseMainWindow() && p.WaitForExit(8000)) continue;
+                        p.Kill();
+                        p.WaitForExit(5000);
+                    }
+                    catch (Exception e) when (e is Win32Exception || e is InvalidOperationException) { }
         }
 
         static bool IsRunning(string name)
