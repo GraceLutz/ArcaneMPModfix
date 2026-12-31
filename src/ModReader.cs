@@ -20,6 +20,7 @@ namespace ModFixer
         public List<string> CacheRoots = new List<string>();      // path of the cache, if the log mentions it
         public bool DiskFull;                                     // set when the last attempt ran out of disk space
         public string LibraryError;                               // set when the mod library did not load in the last attempt, e.g. CF Error 3 (FailedToInitialize)
+        public string NetworkError;                               // set when CurseForge could not be reached in the last attempt
         public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // downloads that did not fit
     }
 
@@ -106,11 +107,16 @@ namespace ModFixer
         static void ReadAttempt(string line, LogResult r)
         {
             bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
-            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; } // a new attempt starts, or this one got past the downloads
+            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; r.NetworkError = null; } // a new attempt starts, or this one got past the downloads
             if (Regex.IsMatch(line, @"FailedToInitialize|mod library|GetInstalledMods", RegexOptions.IgnoreCase))
             {
                 Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
                 r.LibraryError = code.Success ? code.Value : r.LibraryError ?? "GetInstalledMods";
+            }
+            if (Regex.IsMatch(line, @"server ?unreachable|did not answer|no download progress", RegexOptions.IgnoreCase))
+            {
+                Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
+                r.NetworkError = code.Success ? code.Value + ", serverUnreachable" : r.NetworkError ?? "serverUnreachable";
             }
             if (!full) return;
             r.DiskFull = true;
@@ -202,7 +208,7 @@ namespace ModFixer
             else
             {
                 sb.AppendLine("Log: " + log.File);
-                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.LibraryError ?? log.ErrorCode ?? "none in the log"));
+                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.LibraryError ?? log.NetworkError ?? log.ErrorCode ?? "none in the log"));
                 string hint = Explain(log, blocked.Count > 0);
                 if (hint != null) sb.AppendLine("Meaning: " + hint);
                 sb.AppendLine();
@@ -261,10 +267,11 @@ namespace ModFixer
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (log.DiskFull) return "the drive is full, so a mod could not be downloaded. The automatic fix deletes the old mod copies to make room.";
             if (log.LibraryError != null) return blocked ? "the mod library did not load, most likely because Windows ransomware protection keeps ArcaneMP from writing to the Documents folder. The automatic fix adds ArcaneMP to the allowed programs." : "the mod library did not load, so ArcaneMP could not check any mod. The automatic fix restarts ArcaneMP. If the error comes back, the full repair resets the mod manager.";
+            if (log.NetworkError != null) return "CurseForge did not answer, so the download stopped. The mods downloaded so far are kept: join again, and only the missing ones are downloaded.";
             if (has(@"unstage queue|mods to remove on the next start")) return "ArcaneMP could not write the list of mods to remove.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "ArcaneMP still had the mod files open, so replacing them stopped halfway. The automatic fix closes ArcaneMP and completes these mods.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "the downloaded mods never reached the game's Phoenix\\Mods folder. The automatic fix puts them there.";
-            if (has(@"timed out|did not answer|no download progress")) return "CurseForge did not answer or the download stalled. Try again later as well.";
+            if (has(@"timed out")) return "CurseForge did not answer, so the download stopped. The mods downloaded so far are kept: join again, and only the missing ones are downloaded.";
             return null;
         }
 

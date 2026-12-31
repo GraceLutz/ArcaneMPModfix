@@ -233,7 +233,8 @@ namespace ModFixer
         async Task FixForServer()
         {
             LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
-            if (serverFixed && OldMods.Shortage(log, user, game) == null && (protectionAsked || FolderProtection.Blocked(game, arcaneDir).Count == 0)) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
+            bool network = log != null && log.NetworkError != null; // a full repair would only download every mod again
+            if (serverFixed && !network && OldMods.Shortage(log, user, game) == null && (protectionAsked || FolderProtection.Blocked(game, arcaneDir).Count == 0)) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
@@ -260,9 +261,11 @@ namespace ModFixer
                 Info("There is still not enough free space for the mods.\n\n" + shortage + "\n\nDelete or move something from this drive (Windows Settings > System > Storage shows what takes up the space), then press \"Automatic fix\" again.", MessageBoxIcon.Warning);
                 return;
             }
+            if (network && !await CurseForgeAnswers()) return;
             serverFixed = true;
             StartArcane();
-            Say("If you get an error again, press \"Automatic fix\" once more.", Light);
+            if (network) Say("The mods downloaded so far are kept, only the missing ones are downloaded. If CurseForge stops answering again, press \"Try again\" in ArcaneMP.", Light);
+            else Say("If you get an error again, press \"Automatic fix\" once more.", Light);
         }
 
         bool protectionAsked;
@@ -292,6 +295,16 @@ namespace ModFixer
             if (exe == null) return;
             try { Process.Start(new ProcessStartInfo(exe, "/background") { UseShellExecute = true }); Say("✔ OneDrive has been started, the Documents folder needs it.", Good); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
+        }
+
+        async Task<bool> CurseForgeAnswers()
+        {
+            Say("Checking the connection to CurseForge...", Dim);
+            List<string> silent = await Task.Run(() => CurseForge.NotAnswering());
+            if (silent.Count == 0) { Say("✔ CurseForge answers this computer.", Good); return true; }
+            Say("CurseForge does not answer this computer: " + string.Join(", ", silent), Bad);
+            Info("The mods are downloaded from CurseForge, and it does not answer this computer now:\n   " + string.Join("\n   ", silent) + "\n\nCheck the internet connection, turn off the VPN if you use one, and restart the router. An antivirus or firewall can also block it. If everything else works, CurseForge may be down: wait a few minutes.\n\nThen press \"Automatic fix\" again. The mods downloaded so far are kept.", MessageBoxIcon.Warning);
+            return false;
         }
 
         async Task DeleteOldMods(LogResult log)

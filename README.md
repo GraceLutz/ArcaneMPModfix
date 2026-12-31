@@ -9,6 +9,7 @@ Couldn't copy ... into ...\Phoenix\Mods\...: ... is open in ArcaneMP Launcher.
 Not enough disk space for ...: needs 305 MB, 237 MB free in ...
 CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
+CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 ```
 
 **Download:** [HogwartsLegacy-ModFixer.exe](https://github.com/GraceLutz/ArcaneMPModfix/raw/main/HogwartsLegacy-ModFixer.exe). No installation needed. Requires Windows 10 or 11.
@@ -56,6 +57,8 @@ To make room, it deletes old, redundant mod copies: outdated downloads and mods 
 The `FailedToInitialize` error is mostly caused by Windows ransomware protection (Controlled folder access), which keeps ArcaneMP from writing to the Documents folder. If it is on, the program asks and then, with administrator rights, adds ArcaneMP, the game and itself to the allowed programs. The protection stays on. If Documents is on OneDrive and OneDrive is not running, the program starts it.
 
 You can take the permission back here: Windows Security > Virus & threat protection > Manage ransomware protection.
+
+With the `serverUnreachable` error, CurseForge did not answer during the download. The program checks whether this computer can reach CurseForge. If it can, ArcaneMP is restarted; if not, the program says what to check. The mods downloaded so far are kept, so it does not offer the full repair in this case.
 
 ### Full repair (5 steps)
 
