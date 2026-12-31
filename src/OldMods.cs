@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace ModFixer
 {
-    /// <summary>Deletes old mod copies, but only where the same or a newer complete copy exists. Never touches saves or the mods in Phoenix\Mods.</summary>
+    /// <summary>Deletes mods: old copies where the same or a newer complete copy exists, or every mod if the user asks for it. Never touches saves.</summary>
     public static class OldMods
     {
         public sealed class Result { public int Deleted, Failed; public long Bytes; }
@@ -31,6 +31,25 @@ namespace ModFixer
             return old;
         }
 
+        /// <summary>Every mod: in the game, turned off, downloaded, and in earlier backups.</summary>
+        public static List<string> All(LogResult log, UserFolders user, GameInstall game, IEnumerable<string> strays)
+        {
+            IEnumerable<string> full = new[] { game.Mods }.Concat(strays).Concat(ModStager.CacheRoots(user, game, log == null ? new List<string>() : log.CacheRoots));
+            IEnumerable<string> whole = Subfolders(user.BackupRoot).SelectMany(b => new[] { Path.Combine(b, "Mods_replaced"), Path.Combine(b, "Mods_conflicts") }).Concat(new[] { ModSwitch.OffDir(game) });
+            return full.Where(Directory.Exists).SelectMany(Directory.GetFileSystemEntries).Concat(whole.Where(Directory.Exists)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public static long Size(IEnumerable<string> paths)
+        {
+            return paths.Sum(p =>
+            {
+                try { return File.Exists(p) ? new FileInfo(p).Length : IsLink(p) ? 0 : FileOps.Measure(p).Bytes; }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { return 0; } // one unreadable file must not stop the repair
+            });
+        }
+
+        static bool IsLink(string path) { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+
         static IEnumerable<string> Outdated(string root, Dictionary<string, CachedMod> newest, bool sameToo)
         {
             foreach (string dir in Subfolders(root))
@@ -42,16 +61,17 @@ namespace ModFixer
 
         static string[] Subfolders(string dir) { return Directory.Exists(dir) ? Directory.GetDirectories(dir) : new string[0]; }
 
-        public static Result Delete(IEnumerable<string> dirs)
+        public static Result Delete(IEnumerable<string> paths)
         {
             var r = new Result();
-            foreach (string dir in dirs.Where(Directory.Exists))
+            foreach (string path in paths.Where(p => Directory.Exists(p) || File.Exists(p)))
             {
                 try
                 {
-                    long bytes = FileOps.Measure(dir).Bytes;
-                    FileOps.ClearReadOnly(dir);
-                    Directory.Delete(dir, true);
+                    long bytes = Size(new[] { path });
+                    if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); File.Delete(path); }
+                    else if (IsLink(path)) Directory.Delete(path, false); // a link to another folder: only the link goes
+                    else { FileOps.ClearReadOnly(path); Directory.Delete(path, true); }
                     r.Bytes += bytes;
                     r.Deleted++;
                 }
@@ -75,16 +95,6 @@ namespace ModFixer
                 if (need > free) return "Drive " + drive.Key.TrimEnd('\\', '/') + ", needed: " + FileOps.HumanSize(need) + ", free: " + FileOps.HumanSize(free);
             }
             return null;
-        }
-
-        /// <summary>True if keeping the downloaded mods in the backup would leave no room to download them again.</summary>
-        public static bool TooTightToKeep(string cache, LogResult log, UserFolders user, GameInstall game)
-        {
-            if (!Directory.Exists(cache)) return false;
-            long needed = FileOps.Measure(cache).Bytes + (1L << 30);
-            List<string> old = Find(log, user, game);
-            return new[] { cache, user.BackupRoot }.Select(Path.GetPathRoot).Any(drive =>
-                new DriveInfo(drive).AvailableFreeSpace + old.Where(o => string.Equals(Path.GetPathRoot(o), drive, StringComparison.OrdinalIgnoreCase)).Sum(o => FileOps.Measure(o).Bytes) < needed);
         }
     }
 }

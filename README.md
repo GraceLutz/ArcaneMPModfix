@@ -62,11 +62,24 @@ With the `serverUnreachable` error, CurseForge did not answer during the downloa
 
 ### Full repair (5 steps)
 
+Before the first step it deletes every mod, the same way as the **Delete all mods** button. ArcaneMP downloads the ones the server needs again.
+
 1. Removes the `Hogwarts Legacy` folder from AppData\Local.
-2. Creates the `Phoenix\Mods` folder and sets broken mods aside in `Phoenix\ModFixer-DisabledMods\_old`.
-3. Removes the `Hogwarts Legacy` folder from Documents. This includes the downloaded mods, so ArcaneMP downloads them again. If there is no room to back up the downloaded mods, the program says so first and deletes them.
+2. Creates the `Phoenix\Mods` folder.
+3. Removes the `Hogwarts Legacy` folder from Documents.
 4. Clears the read-only flag on the game folder.
 5. Starts the base game. Wait for the shaders to load, then quit. The program then puts your saves back and starts ArcaneMP.
+
+### Delete all mods
+
+You find this button under **More options**. Use it if old mods the server no longer needs are left on the computer: ArcaneMP only turns those off. It shows what it deletes and asks first. It empties these folders:
+
+```text
+Documents\Hogwarts Legacy\Mods\87986
+...\Hogwarts Legacy\Phoenix\Mods
+```
+
+It also deletes turned-off mods, mods you copied there by hand and the mods in this program's backups. This cannot be undone. Your saves are kept. ArcaneMP's own `Phoenix\ArcaneMP-ParkedMods` folder is not touched.
 
 ### Automatic fix: base game
 

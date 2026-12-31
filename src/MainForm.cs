@@ -31,7 +31,7 @@ namespace ModFixer
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton, moreButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, deleteButton, restoreButton, copyButton, backupButton, moreButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -94,15 +94,16 @@ namespace ModFixer
             fixButton = MakeButton(FixText, true);
             fixButton.Font = new Font("Segoe UI Semibold", 11f);
             modsButton = MakeButton(ModsOffText, false);
+            deleteButton = MakeButton("Delete all mods", false);
             fullButton = MakeButton("Full repair (5 steps)", false);
             readButton = MakeButton("Read mod error", false);
             copyButton = MakeButton("Copy report", false);
             restoreButton = MakeButton("Restore saves", false);
             backupButton = MakeButton("Backup folder", false);
             moreButton = MakeButton("More options", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, copyButton, moreButton, fullButton, readButton, modsButton, restoreButton, backupButton });
+            buttons.Controls.AddRange(new Control[] { fixButton, copyButton, moreButton, fullButton, readButton, modsButton, deleteButton, restoreButton, backupButton });
             buttons.SetFlowBreak(moreButton, true);
-            Button[] extra = { fullButton, readButton, modsButton, restoreButton, backupButton };
+            Button[] extra = { fullButton, readButton, modsButton, deleteButton, restoreButton, backupButton };
             foreach (Button b in extra) b.Visible = false;
             moreButton.Click += (s, e) =>
             {
@@ -120,6 +121,7 @@ namespace ModFixer
             fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(AutoFix); };
             fullButton.Click += async (s, e) => await Guard(() => FullFix(""));
             modsButton.Click += async (s, e) => await Guard(ToggleMods);
+            deleteButton.Click += async (s, e) => await Guard(DeleteMods);
             restoreButton.Click += async (s, e) => await Guard(Restore);
             copyButton.Click += (s, e) => CopyReport();
             backupButton.Click += (s, e) => { Directory.CreateDirectory(user.BackupRoot); Process.Start("explorer.exe", "\"" + user.BackupRoot + "\""); };
@@ -307,6 +309,54 @@ namespace ModFixer
             return false;
         }
 
+        async Task DeleteMods()
+        {
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
+            if (!await CloseRunning()) return;
+            if (!protectionAsked) await AllowInProtection();
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
+            List<string> mods = await Task.Run(() => OldMods.All(log, user, game, GameLocator.StrayModsFolders(game)));
+            if (mods.Count == 0) { Info("There are no mods to delete.", MessageBoxIcon.Information); return; }
+
+            string size = FileOps.HumanSize(await Task.Run(() => OldMods.Size(mods))), warning = await OfflineWarning();
+            string places = string.Join("\n   ", mods.Select(m => m == ModSwitch.OffDir(game) ? m : Path.GetDirectoryName(m)).Where(m => !m.StartsWith(user.BackupRoot, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
+            if (places == "") places = user.BackupRoot;
+            if (MessageBox.Show(this, "This DELETES every mod (" + size + ") from here:\n   " + places + "\n\nMods you copied there by hand, turned-off mods and the mods in this program's backups are deleted too. This cannot be undone. Your saves are kept.\n\nWhen you join the server, ArcaneMP downloads the mods it needs again.\n\n" + warning + "Delete them?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            output.Clear();
+            Say("=== DELETE ALL MODS ===", Gold);
+            await Task.Run(() => BackupSet.New(user).TakeModState(user));
+            OldMods.Result r = await DeleteAllMods(mods);
+            if (r == null || r.Failed > 0) return;
+            serverFixed = false;
+            StartArcane();
+            Say("Join the server. The mods it needs are downloaded again, this can take a while.", Light);
+        }
+
+        async Task<string> OfflineWarning()
+        {
+            Say("Checking the connection to CurseForge...", Dim);
+            return await Task.Run(() => CurseForge.NotAnswering().Count) == 0 ? "" : "WARNING: CurseForge does not answer this computer now, so the mods may not download again. It is better to do this later.\n\n";
+        }
+
+        async Task<OldMods.Result> DeleteAllMods(List<string> mods)
+        {
+            Say("Deleting all mods...", Dim);
+            try
+            {
+                OldMods.Result r = await Task.Run(() =>
+                {
+                    try { foreach (string dir in new[] { game.Mods, ModSwitch.OffDir(game) }.Where(Directory.Exists)) FileOps.ProbeWrite(dir); }
+                    catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); }
+                    return OldMods.Delete(mods);
+                });
+                if (r.Failed == 0) Say("✔ All mods deleted (" + FileOps.HumanSize(r.Bytes) + " freed).", Good);
+                else Say(r.Failed + " item(s) could not be deleted, a program is using them. Close every program that may be using the folder (OneDrive, antivirus), then press \"Delete all mods\" again.", Bad);
+                return r;
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ The mods could not be deleted: " + ModReader.Anonymize(e.Message, user), Bad); return null; }
+        }
+
         async Task DeleteOldMods(LogResult log)
         {
             Say("Deleting old mod copies...", Dim);
@@ -442,17 +492,16 @@ namespace ModFixer
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
             LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
-            string cache = Path.Combine(user.DocumentsGame, "Mods", ModStager.CurseForgeGameId);
-            bool tight = await Task.Run(() => OldMods.TooTightToKeep(cache, log, user, game));
+            List<string> mods = await Task.Run(() => OldMods.All(log, user, game, strays));
+            string size = FileOps.HumanSize(await Task.Run(() => OldMods.Size(mods))), warning = await OfflineWarning();
             string question = intro + "The full repair will:\n\n"
                 + "• Move these folders to a backup:\n   " + user.AppDataGame + "\n   " + user.DocumentsGame + "\n"
                 + "• Create this folder if missing: " + game.Mods + "\n"
-                + (strays.Count == 0 ? "" : "• Move misplaced mods there from:\n   " + string.Join("\n   ", strays) + "\n")
+                + (mods.Count == 0 ? "" : "• DELETE every mod, including the ones you copied there by hand (" + size + "). ArcaneMP downloads the ones the server needs again.\n")
                 + "• Clear the read-only flag in: " + game.Root + "\n"
                 + "• Start the base game.\n\n"
                 + "Your story saves and settings are in these folders too. They are not deleted, they go here:\n   " + backup.Dir + "\n\n"
-                + (tight ? "There is not enough free space to keep the downloaded mods as well, so they are DELETED and ArcaneMP will download them again.\n\n"
-                    : "The downloaded mods also go to the backup, so ArcaneMP will download them again.\n\n")
+                + (mods.Count == 0 ? "" : warning)
                 + "At the end the program puts your saves back by itself.\n\nContinue?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -463,22 +512,10 @@ namespace ModFixer
             output.Clear(); // the report is saved to the backup and "Copy report" still includes it
             Say("=== FULL REPAIR ===", Gold);
 
-            await DeleteOldMods(log);
+            if (mods.Count > 0 && await DeleteAllMods(mods) == null) return;
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
-            if (!await Step(2, () =>
-            {
-                string prepared = PrepareMods(strays, Path.Combine(backup.Dir, "Mods_conflicts"));
-                List<string> suspects = ModStager.Suspects(log, game);
-                int broken;
-                try { broken = ModSwitch.SetAside(game, suspects); }
-                catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); broken = ModSwitch.SetAside(game, suspects); }
-                return prepared + (broken > 0 ? ". Broken mods set aside: " + broken : "");
-            })) return;
-            if (!await Step(3, () =>
-            {
-                if (tight) OldMods.Delete(new[] { cache });
-                return MoveAway(user.DocumentsGame, backup.Documents);
-            })) return;
+            if (!await Step(2, () => PrepareMods(new List<string>(), null))) return;
+            if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "mod-error-report.txt"), report, new System.Text.UTF8Encoding(true));
             await FirstLaunch(backup);
@@ -725,7 +762,7 @@ namespace ModFixer
         {
             if (busy) return;
             busy = true;
-            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton };
+            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, deleteButton, restoreButton };
             foreach (Button b in all) b.Enabled = false;
             try { await action(); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ Error: " + ModReader.Anonymize(e.Message, user), Bad); }
