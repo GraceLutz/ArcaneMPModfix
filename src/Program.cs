@@ -7,12 +7,13 @@ namespace ModFixer
 {
     static class Program
     {
-        public const string ElevatedSwitch = "--elevated-fix", ElevatedModsSwitch = "--elevated-mods";
+        public const string ElevatedSwitch = "--elevated-fix", ElevatedModsSwitch = "--elevated-mods", ElevatedAllowSwitch = "--elevated-allow";
 
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length == 3 && (args[0] == ElevatedSwitch || args[0] == ElevatedModsSwitch)) return RunElevated(args[0], args[1], args[2]);
+            if (args.Length == 3 && args[0] == ElevatedAllowSwitch) return AllowPrograms(args[1], args[2]);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -43,6 +44,14 @@ namespace ModFixer
                 MessageBox.Show(e.Message, "Hogwarts Legacy Mod Fixer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
+        }
+
+        /// <summary>Allows ArcaneMP, the game and this program in the ransomware protection. Changes nothing else.</summary>
+        static int AllowPrograms(string root, string arcaneDir)
+        {
+            if (!GameLocator.IsGameRoot(root)) return 2;
+            try { return FolderProtection.Allow(FolderProtection.Programs(new GameInstall { Root = root }, ArcaneLocator.IsClientDir(arcaneDir) ? arcaneDir : null)) ? 0 : 3; }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is System.ComponentModel.Win32Exception) { return 1; }
         }
     }
 }

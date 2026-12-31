@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace ModFixer
 {
@@ -20,6 +19,7 @@ namespace ModFixer
         public List<string> Blocked = new List<string>();         // mod folders ArcaneMP could not replace
         public List<string> CacheRoots = new List<string>();      // path of the cache, if the log mentions it
         public bool DiskFull;                                     // set when the last attempt ran out of disk space
+        public string LibraryError;                               // set when the mod library did not load in the last attempt, e.g. CF Error 3 (FailedToInitialize)
         public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // downloads that did not fit
     }
 
@@ -89,11 +89,11 @@ namespace ModFixer
                 }
                 if (missing.Count > 0 && !Code.IsMatch(line)) continue; // these are summarised separately
                 bool problem = ProblemLine.IsMatch(line) || line.IndexOf("not enough disk space", StringComparison.OrdinalIgnoreCase) >= 0;
-                (problem ? problems : info).Add(Stamp.Replace(line, ""), line);
+                (problem ? problems : info).Add(ModNumbers.Replace(Stamp.Replace(line, ""), "#"), line);
 
                 Match code = Code.Match(line);
                 if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
-                ReadSpace(line, r);
+                ReadAttempt(line, r);
                 foreach (Match id in ModId.Matches(line)) ids.Add(id.Groups[1].Value, id.Groups[1].Value);
             }
             r.Problems = problems.Last(MaxLines);
@@ -103,10 +103,15 @@ namespace ModFixer
             return r;
         }
 
-        static void ReadSpace(string line, LogResult r)
+        static void ReadAttempt(string line, LogResult r)
         {
             bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
-            if (!full && line.IndexOf("ApplyModConfig returned", StringComparison.OrdinalIgnoreCase) >= 0) { r.DiskFull = false; r.NoSpace.Clear(); } // a later attempt got past the downloads
+            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; } // a new attempt starts, or this one got past the downloads
+            if (Regex.IsMatch(line, @"FailedToInitialize|mod library|GetInstalledMods", RegexOptions.IgnoreCase))
+            {
+                Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
+                r.LibraryError = code.Success ? code.Value : r.LibraryError ?? "GetInstalledMods";
+            }
             if (!full) return;
             r.DiskFull = true;
             foreach (Match m in NoRoom.Matches(line))
@@ -123,6 +128,7 @@ namespace ModFixer
             }
         }
 
+        static readonly Regex ModNumbers = new Regex(@"(?:(?:Mod )?#\d+[,\s]*)+"); // the same line for a hundred mods counts once
         static readonly Regex Stamp = new Regex(@"^(\[[\d:., \-T]+\]\s*)+");
 
         /// <summary>Keeps only the last of repeated lines (ignoring the timestamp), in order of appearance.</summary>
@@ -183,6 +189,7 @@ namespace ModFixer
             var sb = new StringBuilder();
             sb.AppendLine("=== MOD ERROR REPORT (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ") ===");
 
+            List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
             LogResult log = null;
             string logError = null;
             try { log = ReadLogs(arcaneDir); }
@@ -194,12 +201,12 @@ namespace ModFixer
             else
             {
                 sb.AppendLine("Log: " + log.File);
-                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.ErrorCode ?? "none in the log"));
-                string hint = Explain(log);
+                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.LibraryError ?? log.ErrorCode ?? "none in the log"));
+                string hint = Explain(log, blocked.Count > 0);
                 if (hint != null) sb.AppendLine("Meaning: " + hint);
                 sb.AppendLine();
                 if (log.Missing.Count > 0) AppendMissing(sb, log, user, game);
-                else sb.AppendLine("Mod IDs in the log (CurseForge): " + (log.ModIds.Count == 0 ? "none found" : string.Join(", ", log.ModIds)));
+                else sb.AppendLine("Mod IDs in the log (CurseForge): " + (log.ModIds.Count == 0 ? "none found" : string.Join(", ", log.ModIds.Take(MaxLines)) + (log.ModIds.Count > MaxLines ? " and " + (log.ModIds.Count - MaxLines) + " more" : "")));
                 Section(sb, "Mod errors in the log", log.Problems, "no mod errors in the log");
                 if (log.Info.Count > 0) Section(sb, "Other mod lines", log.Info, "");
             }
@@ -222,13 +229,15 @@ namespace ModFixer
             if (Directory.Exists(docMods)) Section(sb, "Mods in " + docMods, ListMods(docMods), "the folder is empty");
             AppendSpace(sb, "Documents", user.Documents);
 
-            if (ControlledFolderAccessOn())
+            if (FolderProtection.OnOneDrive(user)) sb.AppendLine("Documents is on OneDrive. OneDrive is running: " + (FolderProtection.OneDriveRunning() ? "yes" : "NO"));
+
+            if (blocked.Count > 0)
             {
                 sb.AppendLine();
                 sb.AppendLine("WARNING: Windows \"Controlled folder access\" (ransomware protection) is ON.");
-                sb.AppendLine("It can block mods from being installed. Allow ArcaneMPLauncher.exe and HogwartsLegacy.exe there:");
-                sb.AppendLine("Windows Security > Virus & threat protection > Ransomware protection.");
+                sb.AppendLine("The automatic fix can add these programs to the allowed ones: " + string.Join(", ", blocked.Select(Path.GetFileName).Distinct()));
             }
+            else if (FolderProtection.On()) sb.AppendLine("Windows ransomware protection is on, ArcaneMP is allowed in it.");
             return Anonymize(sb.ToString(), user);
         }
 
@@ -245,11 +254,12 @@ namespace ModFixer
             sb.AppendLine("Already in place: " + plan.AlreadyInPlace + ", not downloaded: " + plan.NotDownloaded.Count);
         }
 
-        public static string Explain(LogResult log)
+        public static string Explain(LogResult log, bool blocked)
         {
             string all = string.Join("\n", log.Problems);
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (log.DiskFull) return "the drive is full, so a mod could not be downloaded. The automatic fix deletes the old mod copies to make room.";
+            if (log.LibraryError != null) return blocked ? "the mod library did not load, most likely because Windows ransomware protection keeps ArcaneMP from writing to the Documents folder. The automatic fix adds ArcaneMP to the allowed programs." : "the mod library did not load, so ArcaneMP could not check any mod. The automatic fix restarts ArcaneMP. If the error comes back, the full repair resets the mod manager.";
             if (has(@"unstage queue|mods to remove on the next start")) return "ArcaneMP could not write the list of mods to remove.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "ArcaneMP still had the mod files open, so replacing them stopped halfway. The automatic fix closes ArcaneMP and completes these mods.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "the downloaded mods never reached the game's Phoenix\\Mods folder. The automatic fix puts them there.";
@@ -272,16 +282,6 @@ namespace ModFixer
         {
             try { sb.AppendLine("Free space (" + what + "): " + FileOps.HumanSize(new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace)); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { }
-        }
-
-        static bool ControlledFolderAccessOn()
-        {
-            try
-            {
-                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access"))
-                    return k != null && Convert.ToInt32(k.GetValue("EnableControlledFolderAccess", 0)) == 1;
-            }
-            catch (Exception e) when (GameLocator.IsFileError(e) || e is InvalidCastException || e is FormatException) { return false; }
         }
 
         public static string Anonymize(string text, UserFolders user)

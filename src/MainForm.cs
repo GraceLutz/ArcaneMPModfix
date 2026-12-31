@@ -199,13 +199,15 @@ namespace ModFixer
         async Task FixForServer()
         {
             LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
-            if (serverFixed && OldMods.Shortage(log, user, game) == null) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
+            if (serverFixed && OldMods.Shortage(log, user, game) == null && (protectionAsked || FolderProtection.Blocked(game, arcaneDir).Count == 0)) { serverFixed = false; await FullFix("The automatic fix has already run. If you still get an error, the full repair is next.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
             Say("=== AUTOMATIC FIX: SERVER ===", Gold);
             if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
 
+            await AllowInProtection();
+            StartOneDrive();
             await DeleteOldMods(log);
             StagePlan plan = await Task.Run(() => ModStager.Plan(log, user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -227,6 +229,35 @@ namespace ModFixer
             serverFixed = true;
             StartArcane();
             Say("If you get an error again, press \"Automatic fix\" once more.", Light);
+        }
+
+        bool protectionAsked;
+
+        /// <summary>Lets ArcaneMP write to Documents if the ransomware protection is on. Asks first.</summary>
+        async Task AllowInProtection()
+        {
+            List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
+            if (blocked.Count == 0) return;
+            protectionAsked = true;
+            bool done = false;
+            if (MessageBox.Show(this, "Windows ransomware protection is on. It can keep ArcaneMP from writing to the Documents folder, where the mods are downloaded.\n\nAdd these to the allowed programs?\n   " + string.Join("\n   ", blocked.Select(Path.GetFileName).Distinct()) + "\n\nThe protection stays on. Windows will ask for administrator rights.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                try { await Task.Run(() => RunElevated(Program.ElevatedAllowSwitch, (arcaneDir ?? "").TrimEnd('\\'))); done = true; }
+                catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
+            }
+            if (done) { FolderProtection.Remember(blocked); Say("✔ ArcaneMP is now allowed in the Windows ransomware protection.", Good); return; }
+            Say("ArcaneMP was not allowed in the ransomware protection. If you still get the error, allow it by hand: Windows Security > Virus & threat protection > Manage ransomware protection > Allow an app through Controlled folder access. Add these:", Gold);
+            foreach (string exe in blocked) Say("   " + ModReader.Anonymize(exe, user), Gold);
+        }
+
+        /// <summary>If Documents is on OneDrive, the mods folder only works while OneDrive is running.</summary>
+        void StartOneDrive()
+        {
+            if (!FolderProtection.OnOneDrive(user) || FolderProtection.OneDriveRunning()) return;
+            string exe = FolderProtection.OneDriveExe(user);
+            if (exe == null) return;
+            try { Process.Start(new ProcessStartInfo(exe, "/background") { UseShellExecute = true }); Say("✔ OneDrive has been started, the Documents folder needs it.", Good); }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
         }
 
         async Task DeleteOldMods(LogResult log)
@@ -357,6 +388,9 @@ namespace ModFixer
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!await CloseRunning()) return;
+            if (!protectionAsked) await AllowInProtection();
+            try { if (Directory.Exists(user.DocumentsGame)) FileOps.ProbeWrite(user.DocumentsGame); } // the repair must not stop after half of the folders have been moved
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Info("This program cannot write to this folder, so the full repair would stop halfway:\n" + user.DocumentsGame + "\n\nNothing was changed. Close this program, start it again, and repeat the repair. If this message comes back, the ransomware protection or your antivirus is blocking it.", MessageBoxIcon.Warning); return; }
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -470,16 +504,17 @@ namespace ModFixer
             return r.Changed == 0 && !elevatedDone ? "no file or folder was read-only" : "read-only flag cleared (" + r.Changed + " item(s))";
         }
 
-        void RunElevated(string action)
+        void RunElevated(string action) { RunElevated(action, WindowsIdentity.GetCurrent().User.Value); elevatedDone = true; }
+
+        void RunElevated(string action, string last)
         {
             BeginInvoke((Action)(() => Say("This needs administrator rights, Windows will ask you now.", Gold)));
-            var info = new ProcessStartInfo(Application.ExecutablePath, action + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
+            var info = new ProcessStartInfo(Application.ExecutablePath, action + " \"" + game.Root.TrimEnd('\\') + "\" \"" + last + "\"") { Verb = "runas", UseShellExecute = true };
             using (Process p = Process.Start(info))
             {
                 p.WaitForExit();
                 if (p.ExitCode != 0) throw new UnauthorizedAccessException("The administrator step failed (code: " + p.ExitCode + ").");
             }
-            elevatedDone = true;
         }
 
         async Task FirstLaunch(BackupSet backup)

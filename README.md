@@ -7,6 +7,8 @@ ApplyModConfig returned Error_ModStageFailed (3) staging 153 required mod(s)
 Couldn't install required mod(s): ...
 Couldn't copy ... into ...\Phoenix\Mods\...: ... is open in ArcaneMP Launcher.
 Not enough disk space for ...: needs 305 MB, 237 MB free in ...
+CF Error 3 (FailedToInitialize): Not initialized
+The local mod library (GetInstalledMods) didn't load in 60 s
 ```
 
 **Download:** [HogwartsLegacy-ModFixer.exe](https://github.com/GraceLutz/ArcaneMPModfix/raw/main/HogwartsLegacy-ModFixer.exe). No installation needed. Requires Windows 10 or 11.
@@ -46,6 +48,10 @@ It also creates the `Mods` folder if it is missing and clears the read-only flag
 If the game or ArcaneMP is still running (even stuck in the background), the program asks and then closes it, because it keeps the mod files open. Half-copied mod folders are replaced with complete copies.
 
 To make room, it deletes old, redundant mod copies: outdated downloads and mods left in the backups of earlier repairs. It only deletes a copy if the same or a newer one exists. Your saves are not touched. If there is still not enough space, it tells you which drive is full and how much is needed.
+
+The `FailedToInitialize` error is mostly caused by Windows ransomware protection (Controlled folder access), which keeps ArcaneMP from writing to the Documents folder. If it is on, the program asks and then, with administrator rights, adds ArcaneMP, the game and itself to the allowed programs. The protection stays on. If Documents is on OneDrive and OneDrive is not running, the program starts it.
+
+You can take the permission back here: Windows Security > Virus & threat protection > Manage ransomware protection.
 
 ### Full repair (5 steps)
 
