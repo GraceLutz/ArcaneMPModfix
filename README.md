@@ -27,6 +27,10 @@ Magyar változat: [ArcaneMPModsfixer](https://github.com/GraceLutz/ArcaneMPModsf
 
 If you still get an error on the server, press the button again: the program then offers the full repair.
 
+## Updates
+
+From version 1.8 on, the program updates itself: at startup it checks GitHub for a newer version, downloads it and restarts. Without an internet connection the current version simply runs. Version 1.7 and older have to be downloaded by hand one more time.
+
 ## What it does
 
 ### Automatic fix: server

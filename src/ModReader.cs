@@ -188,6 +188,7 @@ namespace ModFixer
         {
             var sb = new StringBuilder();
             sb.AppendLine("=== MOD ERROR REPORT (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ") ===");
+            sb.AppendLine("Program version: " + Updater.Current);
 
             List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
             LogResult log = null;

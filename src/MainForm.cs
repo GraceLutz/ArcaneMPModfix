@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -45,9 +46,10 @@ namespace ModFixer
         const int StageStep = 6;
         static readonly int[] StepOrder = { 0, StageStep, 1, 2, 3, 4, 5 };
 
-        public MainForm()
+        public MainForm(bool justUpdated)
         {
-            Text = Title;
+            this.justUpdated = justUpdated;
+            Text = Title + " " + Updater.Current;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Segoe UI", 9.75f);
             BackColor = Bg;
@@ -134,8 +136,39 @@ namespace ModFixer
 
         // ---- Detection and reading ----
 
+        readonly bool justUpdated;
+        string updateNote;
+
+        /// <summary>True if the new version has been started and this one has to exit.</summary>
+        async Task<bool> UpdateSelf()
+        {
+            Task cleanup = Task.Run(() => Updater.DeleteOld());
+            if (justUpdated) { updateNote = "✔ The program has been updated to version " + Updater.Current; return false; }
+
+            Say("Looking for a newer version of this program...", Dim);
+            string newer = null;
+            try
+            {
+                Task<byte[]> download = Task.Run(() => Updater.Fetch());
+                if (await Task.WhenAny(download, Task.Delay(8000)) != download) return false; // offline or GitHub is slow: the program works without the update as well
+                byte[] program = await download;
+                newer = await Task.Run(() => Updater.NewerVersion(program));
+                if (newer == null) return false;
+                Say("Updating to version " + newer + "...", Gold);
+                await cleanup;
+                await Task.Run(() => Updater.ReplaceAndStart(program));
+                return true;
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is WebException || e is BadImageFormatException || e is Win32Exception)
+            {
+                if (newer != null) updateNote = "Version " + newer + " of this program is available, but it could not be installed. Download it here: " + Updater.Page;
+                return false;
+            }
+        }
+
         async Task Detect()
         {
+            if (await UpdateSelf()) Environment.Exit(0);
             Say("Looking for ArcaneMP and the game (Steam, Epic, Xbox)...", Dim);
             SetArcane(await Task.Run(() => ArcaneLocator.Find(user, TimeSpan.FromSeconds(20))));
             installs = await Task.Run(() => GameLocator.FindAll(arcaneDir));
@@ -156,6 +189,7 @@ namespace ModFixer
             Say("Reading the log and the mods...", Dim);
             string report = await Task.Run(() => ModReader.BuildReport(user, game, arcaneDir));
             output.Clear();
+            if (updateNote != null) { Say(updateNote, justUpdated ? Good : Gold); Say("", Light); updateNote = null; }
             foreach (string line in report.TrimEnd().Split('\n'))
             {
                 string l = line.TrimEnd('\r');
