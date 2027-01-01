@@ -202,6 +202,7 @@ namespace ModFixer
             try { log = ReadLogs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
 
+            if (ArcaneLocator.GarbledPath(arcaneDir, Encoding.Default)) sb.AppendLine("WARNING: ArcaneMP does not start from this folder because of a letter in its path (such as ő or ű): " + arcaneDir + ". The automatic fix moves it to C:\\ArcaneMP.");
             List<string> broken = new List<string>();
             try { broken = ArcaneLocator.BrokenConfigs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { }

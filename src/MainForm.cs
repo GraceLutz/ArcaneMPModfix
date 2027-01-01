@@ -313,7 +313,7 @@ namespace ModFixer
         {
             output.Clear();
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
-            if (await Task.Run(() => ArcaneLocator.BrokenConfigs(arcaneDir).Count) > 0) { StartArcane(); return; } // the settings file explains the error, no need to check the game
+            if (ArcaneLocator.GarbledPath(arcaneDir, System.Text.Encoding.Default) || await Task.Run(() => ArcaneLocator.BrokenConfigs(arcaneDir).Count) > 0) { StartArcane(); return; } // the settings file explains the error, no need to check the game
             Say("=== CHECKING THE GAME FILES ===", Gold);
             Say("ArcaneMP did not recognise the game's HogwartsLegacy.exe. This is not a mod error.", Light);
             List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
@@ -451,9 +451,26 @@ namespace ModFixer
             catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ ArcaneMP's damaged settings file could not be moved, delete it by hand: " + Path.Combine(arcaneDir, "ArcaneMP_launcher.json"), Bad); }
         }
 
+        void LeaveGarbledPath()
+        {
+            if (!ArcaneLocator.GarbledPath(arcaneDir, System.Text.Encoding.Default)) return;
+            string target = ArcaneLocator.NewHome(new[] { Path.GetPathRoot(Environment.SystemDirectory) });
+            if (target == null || MessageBox.Show(this, "ArcaneMP cannot start from this folder, because it cannot handle a letter in the path (such as ő or ű):\n   " + arcaneDir + "\n\nMove it to a folder with a simple name?\n   " + target + "\n\nNothing is deleted. You get an ArcaneMP icon on the desktop, start it from there from now on.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { SetArcane(ArcaneLocator.MoveClient(arcaneDir, target)); }
+            catch (Exception e) when (GameLocator.IsFileError(e))
+            {
+                Say("✖ ArcaneMP could not be moved: " + ModReader.Anonymize(e.Message, user), Bad);
+                Say("Close ArcaneMP, move this folder by hand to C:\\ArcaneMP, and start ArcaneMPLauncher.exe there: " + arcaneDir, Bad);
+                return;
+            }
+            try { ArcaneLocator.DesktopIcon(target); Say("✔ ArcaneMP moved here: " + target + ". From now on, start it with the ArcaneMP icon on the desktop.", Good); }
+            catch (Exception) { Say("✔ ArcaneMP moved here: " + Path.Combine(target, "ArcaneMPLauncher.exe"), Good); }
+        }
+
         void StartArcane()
         {
             RepairConfig();
+            LeaveGarbledPath();
             try
             {
                 if (arcaneDir == null) { Say("Now start ArcaneMP and join the server.", Good); return; }

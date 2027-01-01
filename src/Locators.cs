@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -364,6 +366,32 @@ namespace ModFixer
             return broken.Select(Path.GetFileName).ToList();
         }
 
+        /// <summary>True if the launcher garbles this path: it cuts every character to one byte, so "ő" becomes "Q". It then cannot create its log and stops with "Failed to load JSON launcher config".</summary>
+        public static bool GarbledPath(string dir, System.Text.Encoding ansi)
+        {
+            return dir != null && ansi.GetString(dir.Select(c => (byte)c).ToArray()) != dir;
+        }
+
+        public static string NewHome(IEnumerable<string> parents)
+        {
+            return parents.SelectMany(p => new[] { "ArcaneMP", "ArcaneMP-2", "ArcaneMP-3" }.Select(n => Path.Combine(p, n))).FirstOrDefault(d => !Directory.Exists(d) && !File.Exists(d));
+        }
+
+        /// <summary>Moves the client folder to a short path without accents. Returns the new folder.</summary>
+        public static string MoveClient(string dir, string target)
+        {
+            FileOps.MoveFolder(dir, target);
+            return target;
+        }
+
+        public static void DesktopIcon(string dir)
+        {
+            var link = (IShellLink)new ShellLink();
+            link.SetPath(Path.Combine(dir, Launcher));
+            link.SetWorkingDirectory(dir);
+            ((IPersistFile)link).Save(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ArcaneMP.lnk"), true);
+        }
+
         static bool IsJsonObject(string file)
         {
             string text;
@@ -458,6 +486,32 @@ namespace ModFixer
                 catch (Exception e) when (GameLocator.IsFileError(e)) { }
             }
         }
+    }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLink { }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    interface IShellLink
+    {
+        void GetPath(IntPtr file, int max, IntPtr data, uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription(IntPtr name, int max);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory(IntPtr dir, int max);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments(IntPtr args, int max);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short key);
+        void SetHotkey(short key);
+        void GetShowCmd(out int show);
+        void SetShowCmd(int show);
+        void GetIconLocation(IntPtr path, int max, out int icon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int icon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
     }
 
     /// <summary>Windows remembers the paths of programs started before in several places; looks an exe up in them.</summary>
