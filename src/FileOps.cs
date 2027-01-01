@@ -98,6 +98,34 @@ namespace ModFixer
             return moved;
         }
 
+        /// <summary>Tries to write. Returns null if it works, otherwise the nearest existing folder, which refused it.</summary>
+        public static string Unwritable(string dir)
+        {
+            string at = dir;
+            while (!Directory.Exists(at) && Path.GetDirectoryName(at) != null) at = Path.GetDirectoryName(at);
+            string probe = Path.Combine(at, "writetest_" + Guid.NewGuid().ToString("N"));
+            try { Directory.CreateDirectory(probe); ProbeWrite(probe); Directory.Delete(probe, true); return null; }
+            catch (Exception e) when (GameLocator.IsFileError(e))
+            {
+                try { if (Directory.Exists(probe)) Directory.Delete(probe, true); } catch (Exception x) when (GameLocator.IsFileError(x)) { }
+                return at;
+            }
+        }
+
+        /// <summary>As administrator: creates the download and backup folders and gives the user the right to write there.</summary>
+        public static void GiveAccess(string modCache, string backupRoot, SecurityIdentifier user)
+        {
+            if (!modCache.EndsWith(@"\" + UserFolders.GameFolderName + @"\Mods\" + ModStager.CurseForgeGameId, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(backupRoot) != "HogwartsLegacy_Backup") throw new UnauthorizedAccessException(modCache);
+            string documentsGame = Path.GetDirectoryName(Path.GetDirectoryName(modCache));
+            foreach (string dir in new[] { documentsGame, backupRoot })
+            {
+                Directory.CreateDirectory(dir);
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) throw new UnauthorizedAccessException(dir);
+                GrantModify(dir, user);
+            }
+            Directory.CreateDirectory(modCache);
+        }
+
         public static void ProbeWrite(string dir)
         {
             string f = Path.Combine(dir, "writetest_" + Guid.NewGuid().ToString("N") + ".tmp");

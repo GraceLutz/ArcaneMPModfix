@@ -245,6 +245,7 @@ namespace ModFixer
 
             await AllowInProtection();
             StartOneDrive();
+            await EnsureAccess("");
             await DeleteOldMods(log);
             StagePlan plan = await Task.Run(() => ModStager.Plan(log, user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -273,6 +274,25 @@ namespace ModFixer
         bool protectionAsked;
 
         /// <summary>Lets ArcaneMP write to Documents if the ransomware protection is on. Asks first.</summary>
+        async Task<bool> EnsureAccess(string nothingChanged)
+        {
+            Func<List<string>> check = () => user.MustBeWritable.Select(FileOps.Unwritable).Where(d => d != null).Distinct().ToList();
+            List<string> denied = await Task.Run(check);
+            if (denied.Count > 0)
+            {
+                Say("Writing is not allowed here, repairing the permission: " + ModReader.Anonymize(string.Join(", ", denied), user), Gold);
+                try { await Task.Run(() => RunElevated(Program.ElevatedAccessSwitch, WindowsIdentity.GetCurrent().User.Value + "|" + user.ModCache + "|" + user.BackupRoot)); }
+                catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
+                denied = await Task.Run(check);
+            }
+            if (denied.Count == 0)
+                try { Directory.CreateDirectory(user.ModCache); Say("✔ The download folder is ready and writable.", Good); return true; }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { denied.Add(user.ModCache); }
+            Say("✖ Writing is still not allowed here: " + ModReader.Anonymize(string.Join(", ", denied), user), Bad);
+            Info(nothingChanged + "Something still blocks writing here:\n   " + string.Join("\n   ", denied) + "\n\n1. Close this program, start it again, and repeat the fix. A new permission only counts for programs started after it was given.\n2. If this message comes back, open Windows Security > Protection history. It shows which program was blocked, and you can allow it there.\n3. If you use another antivirus, look for its ransomware or folder protection and allow ArcaneMP and this program.", MessageBoxIcon.Warning);
+            return false;
+        }
+
         async Task AllowInProtection()
         {
             List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
@@ -546,8 +566,7 @@ namespace ModFixer
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!await CloseRunning()) return;
             if (!protectionAsked) await AllowInProtection();
-            try { if (Directory.Exists(user.DocumentsGame)) FileOps.ProbeWrite(user.DocumentsGame); } // the repair must not stop after half of the folders have been moved
-            catch (Exception e) when (GameLocator.IsFileError(e)) { Info("This program cannot write to this folder, so the full repair would stop halfway:\n" + user.DocumentsGame + "\n\nNothing was changed. Close this program, start it again, and repeat the repair. If this message comes back, the ransomware protection or your antivirus is blocking it.", MessageBoxIcon.Warning); return; }
+            if (!await EnsureAccess("Nothing was changed.\n\n")) return;
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -576,6 +595,7 @@ namespace ModFixer
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
             if (!await Step(2, () => PrepareMods(new List<string>(), null))) return;
             if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
+            await EnsureAccess("");
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "mod-error-report.txt"), report, new System.Text.UTF8Encoding(true));
             await FirstLaunch(backup);

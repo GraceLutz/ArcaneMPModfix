@@ -21,6 +21,7 @@ namespace ModFixer
         public bool DiskFull;                                     // set when the last attempt ran out of disk space
         public string LibraryError;                               // set when the mod library did not load in the last attempt, e.g. CF Error 3 (FailedToInitialize)
         public string NetworkError;                               // set when CurseForge could not be reached in the last attempt
+        public string AccessError;                                // set when CurseForge could not use the download folder in the last attempt
         public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // downloads that did not fit
     }
 
@@ -107,7 +108,7 @@ namespace ModFixer
         static void ReadAttempt(string line, LogResult r)
         {
             bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
-            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; r.NetworkError = null; } // a new attempt starts, or this one got past the downloads
+            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; r.NetworkError = null; r.AccessError = null; } // a new attempt starts, or this one got past the downloads
             if (Regex.IsMatch(line, @"FailedToInitialize|mod library|GetInstalledMods", RegexOptions.IgnoreCase))
             {
                 Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
@@ -118,6 +119,7 @@ namespace ModFixer
                 Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
                 r.NetworkError = code.Success ? code.Value + ", serverUnreachable" : r.NetworkError ?? "serverUnreachable";
             }
+            if (Regex.IsMatch(line, @"free-space check failed|\(FileSystemError\)", RegexOptions.IgnoreCase)) r.AccessError = "CF Error 2 (FileSystemError)";
             if (!full) return;
             r.DiskFull = true;
             foreach (Match m in NoRoom.Matches(line))
@@ -203,6 +205,8 @@ namespace ModFixer
             catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
 
             if (ArcaneLocator.GarbledPath(arcaneDir, Encoding.Default)) sb.AppendLine("WARNING: ArcaneMP does not start from this folder because of a letter in its path (such as ő or ű): " + arcaneDir + ". The automatic fix moves it to C:\\ArcaneMP.");
+            List<string> denied = user.MustBeWritable.Select(FileOps.Unwritable).Where(x => x != null).Distinct().ToList();
+            if (denied.Count > 0) sb.AppendLine("WARNING: Windows or an antivirus does not let this program write here: " + string.Join(", ", denied) + ". The automatic fix tries to repair it.");
             List<string> broken = new List<string>();
             try { broken = ArcaneLocator.BrokenConfigs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { }
@@ -214,7 +218,7 @@ namespace ModFixer
             else
             {
                 sb.AppendLine("Log: " + log.File);
-                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.LibraryError ?? log.NetworkError ?? log.ErrorCode ?? "none in the log"));
+                sb.AppendLine("Last error code: " + (log.DiskFull ? "no free disk space" : log.LibraryError ?? log.AccessError ?? log.NetworkError ?? log.ErrorCode ?? "none in the log"));
                 string hint = Explain(log, blocked.Count > 0);
                 if (hint != null) sb.AppendLine("Meaning: " + hint);
                 sb.AppendLine();
@@ -275,6 +279,7 @@ namespace ModFixer
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (log.DiskFull) return "the drive is full, so a mod could not be downloaded. The automatic fix deletes the old mod copies to make room.";
             if (log.LibraryError != null) return blocked ? "the mod library did not load, most likely because Windows ransomware protection keeps ArcaneMP from writing to the Documents folder. The automatic fix adds ArcaneMP to the allowed programs." : "the mod library did not load, so ArcaneMP could not check any mod. The automatic fix restarts ArcaneMP. If the error comes back, the full repair resets the mod manager.";
+            if (log.AccessError != null) return "ArcaneMP cannot use the folder the mods are downloaded to (Documents\\Hogwarts Legacy\\Mods). This is a permission problem, not a lack of space. The automatic fix creates the folder and repairs the permission.";
             if (log.NetworkError != null) return "CurseForge did not answer, so the download stopped. The mods downloaded so far are kept: join again, and only the missing ones are downloaded.";
             if (has(@"unstage queue|mods to remove on the next start")) return "ArcaneMP could not write the list of mods to remove.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "ArcaneMP still had the mod files open, so replacing them stopped halfway. The automatic fix closes ArcaneMP and completes these mods.";

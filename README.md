@@ -11,6 +11,7 @@ CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
 CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 ArcaneMP can't run on this copy of Hogwarts Legacy: 1 game function it needs wasn't found in it.
+CF Error 2 (FileSystemError): free-space check failed
 Failed to load JSON launcher config
 ```
 
@@ -60,6 +61,8 @@ To make room, it deletes old, redundant mod copies: outdated downloads and mods 
 The `FailedToInitialize` error is mostly caused by Windows ransomware protection (Controlled folder access), which keeps ArcaneMP from writing to the Documents folder. If it is on, the program asks and then, with administrator rights, adds ArcaneMP, the game and itself to the allowed programs. The protection stays on. If Documents is on OneDrive and OneDrive is not running, the program starts it.
 
 You can take the permission back here: Windows Security > Virus & threat protection > Manage ransomware protection.
+
+With the `FileSystemError` ("free-space check failed") error, ArcaneMP cannot use the download folder `Documents\Hogwarts Legacy\Mods\87986`. This is a permission problem, not a lack of space. The program tries to write there, creates the folder if it is missing, and if needed gives your user the right to write to it, with administrator rights.
 
 With the `serverUnreachable` error, CurseForge did not answer during the download. The program checks whether this computer can reach CurseForge. If it can, ArcaneMP is restarted; if not, the program says what to check. The mods downloaded so far are kept, so it does not offer the full repair in this case.
 

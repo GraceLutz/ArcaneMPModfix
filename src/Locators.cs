@@ -21,6 +21,11 @@ namespace ModFixer
         public string DocumentsGame { get { return Path.Combine(Documents, GameFolderName); } }
         public string BackupRoot { get { return Path.Combine(Profile, "HogwartsLegacy_Backup"); } }
 
+        /// <summary>The folder ArcaneMP downloads the mods to. If it cannot be created, CurseForge reports FileSystemError.</summary>
+        public string ModCache { get { return Path.Combine(DocumentsGame, "Mods", ModStager.CurseForgeGameId); } }
+
+        public string[] MustBeWritable { get { return new[] { ModCache, BackupRoot }; } }
+
         public static UserFolders Current()
         {
             return new UserFolders
