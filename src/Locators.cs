@@ -96,6 +96,24 @@ namespace ModFixer
             return found;
         }
 
+        /// <summary>The store the game comes from, or null if it cannot be told from the folder.</summary>
+        public static string Store(GameInstall game)
+        {
+            string root = game.Root + "\\";
+            if (root.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) >= 0) return "Steam";
+            if (root.IndexOf(@"\XboxGames\", StringComparison.OrdinalIgnoreCase) >= 0) return "Xbox";
+            return game.Source == "Epic" || root.IndexOf(@"\Epic Games\", StringComparison.OrdinalIgnoreCase) >= 0 || Directory.Exists(Path.Combine(game.Root, ".egstore")) ? "Epic" : null;
+        }
+
+        static readonly string[] Injectors = { "dxgi.dll", "d3d11.dll", "d3d12.dll", "dinput8.dll", "dsound.dll", "dwmapi.dll", "version.dll", "winhttp.dll", "winmm.dll", "xinput1_3.dll", "UE4SS.dll", @"ue4ss\UE4SS.dll" };
+
+        /// <summary>Files other tools put beside the game's exe. The store's file check does not remove them.</summary>
+        public static List<string> ForeignFiles(GameInstall game)
+        {
+            string dir = Path.Combine(game.Phoenix, "Binaries", "Win64");
+            return Injectors.Select(f => Path.Combine(dir, f.Replace('\\', Path.DirectorySeparatorChar))).Where(File.Exists).ToList();
+        }
+
         static string GuessSource(string root)
         {
             if (root.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) >= 0) return "Steam";
@@ -133,6 +151,7 @@ namespace ModFixer
         static readonly string[] SkipNames = { "Windows", "$Recycle.Bin", "System Volume Information", "WindowsApps", "node_modules", ".git", "ProgramData", "AppData", "Recovery", "HogwartsLegacy_Backup" };
 
         const string SteamUri = "steam://rungameid/" + SteamAppId;
+        public const string SteamVerifyUri = "steam://validate/" + SteamAppId, EpicLibraryUri = "com.epicgames.launcher://store/library";
 
         /// <summary>The path from the Windows "Installed apps" list.</summary>
         static IEnumerable<string> UninstallLocations()

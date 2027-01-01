@@ -10,6 +10,7 @@ Not enough disk space for ...: needs 305 MB, 237 MB free in ...
 CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
 CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
+ArcaneMP can't run on this copy of Hogwarts Legacy: 1 game function it needs wasn't found in it.
 ```
 
 **Download:** [HogwartsLegacy-ModFixer.exe](https://github.com/GraceLutz/ArcaneMPModfix/raw/main/HogwartsLegacy-ModFixer.exe). No installation needed. Requires Windows 10 or 11.
@@ -25,6 +26,7 @@ Magyar változat: [ArcaneMPModsfixer](https://github.com/GraceLutz/ArcaneMPModsf
 3. Choose where you got the error:
    - **On the ArcaneMP server:** the program fixes the mods and starts ArcaneMP.
    - **In the base game (story):** it sets the mods aside, starts the game, and puts them back when you quit. Keep the program open until then.
+   - **ArcaneMP does not start:** it has the game files checked, then starts ArcaneMP.
 
 If you still get an error on the server, press the button again: the program then offers the full repair.
 
@@ -69,6 +71,10 @@ Before the first step it deletes every mod, the same way as the **Delete all mod
 3. Removes the `Hogwarts Legacy` folder from Documents.
 4. Clears the read-only flag on the game folder.
 5. Starts the base game. Wait for the shaders to load, then quit. The program then puts your saves back and starts ArcaneMP.
+
+### Automatic fix: ArcaneMP does not start
+
+This is for the message "ArcaneMP can't run on this copy of Hogwarts Legacy". It is not a mod error: ArcaneMP did not recognise the game's `HogwartsLegacy.exe`, because ArcaneMP or the game is out of date, or because something replaced the file. With a Steam copy the program starts the file check. With Epic it opens the library and shows where to click: **... > Manage > Verify**. It then starts ArcaneMP, which updates itself. It also names files of other tools (such as `dxgi.dll` or `UE4SS.dll`) beside the game's exe, but does not delete them. Saves and mods are kept. If many players get this error at the same time, the file check does not help: wait for ArcaneMP's own update.
 
 ### Delete all mods
 

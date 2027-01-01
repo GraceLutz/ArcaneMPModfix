@@ -227,7 +227,7 @@ namespace ModFixer
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             DialogResult where = AskWhere();
             if (where == DialogResult.Cancel || !await CloseRunning()) return;
-            if (where == DialogResult.Yes) await FixForServer(); else await PlayBaseGame();
+            if (where == DialogResult.Yes) await FixForServer(); else if (where == DialogResult.Retry) await CheckGameFiles(); else await PlayBaseGame();
         }
 
         bool serverFixed;
@@ -307,6 +307,25 @@ namespace ModFixer
             Say("CurseForge does not answer this computer: " + string.Join(", ", silent), Bad);
             Info("The mods are downloaded from CurseForge, and it does not answer this computer now:\n   " + string.Join("\n   ", silent) + "\n\nCheck the internet connection, turn off the VPN if you use one, and restart the router. An antivirus or firewall can also block it. If everything else works, CurseForge may be down: wait a few minutes.\n\nThen press \"Automatic fix\" again. The mods downloaded so far are kept.", MessageBoxIcon.Warning);
             return false;
+        }
+
+        async Task CheckGameFiles()
+        {
+            output.Clear();
+            for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
+            Say("=== CHECKING THE GAME FILES ===", Gold);
+            Say("ArcaneMP did not recognise the game's HogwartsLegacy.exe. This is not a mod error.", Light);
+            string store = GameLocator.Store(game), what = store == "Steam" ? "Steam is checking and repairing the game files now." : store == "Epic" ? "The Epic Games Launcher opens now. Do this in the Library:\n\n1. Click the three dots (...) at Hogwarts Legacy.\n2. Manage\n3. Verify" : store == "Xbox" ? "Do this in the Xbox app:\n\n1. Right-click Hogwarts Legacy, then Manage.\n2. Files\n3. Verify and repair" : "Check the game files in the launcher you got the game from (Steam: Properties > Installed Files > Verify; Epic: ... > Manage > Verify).";
+            List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
+            if (foreign.Count > 0)
+            {
+                Say("These files are not part of the game and can get in ArcaneMP's way: " + string.Join(", ", foreign.Select(f => ModReader.Anonymize(f, user))), Gold);
+                what += "\n\nThese files are not part of the game and can get in ArcaneMP's way. If the error comes back, move them out of this folder:\n   " + string.Join("\n   ", foreign);
+            }
+            if (store == "Steam" || store == "Epic") Process.Start("explorer.exe", "\"" + (store == "Steam" ? GameLocator.SteamVerifyUri : GameLocator.EpicLibraryUri) + "\"");
+            if (MessageBox.Show(this, what + "\n\nIf others on your server get this error now too, ArcaneMP itself needs an update: press Cancel and try again later.\n\nYour saves and mods are kept. Wait until it has finished, then press OK. The program then starts ArcaneMP, which updates itself.", Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+            StartArcane();
+            Say("Let ArcaneMP update itself. If the same error comes back, ArcaneMP needs an update for your game version: try again later, and ask on your server whether others with the same store have it too.", Light);
         }
 
         async Task DeleteMods()
@@ -389,11 +408,11 @@ namespace ModFixer
 
         DialogResult AskWhere()
         {
-            using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 232), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
+            using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 312), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
             {
-                Button server = BigChoice("On the ArcaneMP server\nFixes the mods and starts ArcaneMP.", DialogResult.Yes, 62), story = BigChoice("In the base game (story)\nSets the mods aside, starts the game, and puts them back when you quit.", DialogResult.No, 142);
+                Button server = BigChoice("On the ArcaneMP server\nFixes the mods and starts ArcaneMP.", DialogResult.Yes, 62), story = BigChoice("In the base game (story)\nSets the mods aside, starts the game, and puts them back when you quit.", DialogResult.No, 142), noStart = BigChoice("ArcaneMP does not start\n\"can't run on this copy of Hogwarts Legacy\": checks the game files.", DialogResult.Retry, 222);
                 f.Controls.Add(new Label { Text = "Where did you get the error?", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), ForeColor = Gold, Location = new Point(18, 16) });
-                f.Controls.Add(server); f.Controls.Add(story);
+                f.Controls.Add(server); f.Controls.Add(story); f.Controls.Add(noStart);
                 f.AcceptButton = server;
                 return f.ShowDialog(this);
             }
