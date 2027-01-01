@@ -313,6 +313,7 @@ namespace ModFixer
         {
             output.Clear();
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
+            if (await Task.Run(() => ArcaneLocator.BrokenConfigs(arcaneDir).Count) > 0) { StartArcane(); return; } // the settings file explains the error, no need to check the game
             Say("=== CHECKING THE GAME FILES ===", Gold);
             Say("ArcaneMP did not recognise the game's HogwartsLegacy.exe. This is not a mod error.", Light);
             List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
@@ -422,7 +423,7 @@ namespace ModFixer
         {
             using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 312), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
             {
-                Button server = BigChoice("On the ArcaneMP server\nFixes the mods and starts ArcaneMP.", DialogResult.Yes, 62), story = BigChoice("In the base game (story)\nSets the mods aside, starts the game, and puts them back when you quit.", DialogResult.No, 142), noStart = BigChoice("ArcaneMP does not start\n\"can't run on this copy of Hogwarts Legacy\": checks the game files.", DialogResult.Retry, 222);
+                Button server = BigChoice("On the ArcaneMP server\nFixes the mods and starts ArcaneMP.", DialogResult.Yes, 62), story = BigChoice("In the base game (story)\nSets the mods aside, starts the game, and puts them back when you quit.", DialogResult.No, 142), noStart = BigChoice("ArcaneMP does not start\n\"can't run on this copy\" or \"Failed to load JSON launcher config\" error.", DialogResult.Retry, 222);
                 f.Controls.Add(new Label { Text = "Where did you get the error?", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), ForeColor = Gold, Location = new Point(18, 16) });
                 f.Controls.Add(server); f.Controls.Add(story); f.Controls.Add(noStart);
                 f.AcceptButton = server;
@@ -440,8 +441,19 @@ namespace ModFixer
             return b;
         }
 
+        void RepairConfig()
+        {
+            try
+            {
+                List<string> broken = ArcaneLocator.SetAsideBrokenConfigs(arcaneDir);
+                if (broken.Count > 0) Say("✔ ArcaneMP's settings file was damaged, so it was set aside: " + string.Join(", ", broken) + ". ArcaneMP creates a new one. If it asks for the game folder, choose this: " + game.Root, Good);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ ArcaneMP's damaged settings file could not be moved, delete it by hand: " + Path.Combine(arcaneDir, "ArcaneMP_launcher.json"), Bad); }
+        }
+
         void StartArcane()
         {
+            RepairConfig();
             try
             {
                 if (arcaneDir == null) { Say("Now start ArcaneMP and join the server.", Good); return; }

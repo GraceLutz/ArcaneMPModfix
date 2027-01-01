@@ -11,6 +11,7 @@ CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
 CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 ArcaneMP can't run on this copy of Hogwarts Legacy: 1 game function it needs wasn't found in it.
+Failed to load JSON launcher config
 ```
 
 **Download:** [HogwartsLegacy-ModFixer.exe](https://github.com/GraceLutz/ArcaneMPModfix/raw/main/HogwartsLegacy-ModFixer.exe). No installation needed. Requires Windows 10 or 11.
@@ -74,7 +75,9 @@ Before the first step it deletes every mod, the same way as the **Delete all mod
 
 ### Automatic fix: ArcaneMP does not start
 
-This is for the message "ArcaneMP can't run on this copy of Hogwarts Legacy". It is not a mod error: ArcaneMP did not recognise the game's `HogwartsLegacy.exe`, because another tool changes the running game, because ArcaneMP or the game is out of date, or because something replaced the file.
+**"Failed to load JSON launcher config":** ArcaneMP's own settings file, `ArcaneMP_launcher.json` beside `ArcaneMPLauncher.exe`, is empty or damaged. Every automatic fix checks it before starting ArcaneMP: a damaged file is renamed (`.broken-…`), and ArcaneMP creates a new one. By hand: delete this file and start ArcaneMP.
+
+**"ArcaneMP can't run on this copy of Hogwarts Legacy":** this is not a mod error: ArcaneMP did not recognise the game's `HogwartsLegacy.exe`, because another tool changes the running game, because ArcaneMP or the game is out of date, or because something replaced the file.
 
 First the program looks for files of other tools beside the game's exe, such as `version.dll` (stutter fix), `dwmapi.dll` (UE4SS) or `dxgi.dll` (ReShade). If there are any, it asks, moves them to `Phoenix\ModFixer-SetAside` and starts ArcaneMP. Nothing is deleted; to put them back, move them to `Phoenix\Binaries\Win64`.
 

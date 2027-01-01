@@ -349,6 +349,40 @@ namespace ModFixer
 
         public static string LogPath(string dir) { return Path.Combine(dir, "logs", "ArcaneMP.log"); }
 
+        /// <summary>The launcher's settings files that are not valid JSON. ArcaneMP refuses to start with them, but writes a new one if there is none.</summary>
+        public static List<string> BrokenConfigs(string dir)
+        {
+            if (dir == null || !Directory.Exists(dir)) return new List<string>();
+            return Directory.GetFiles(dir, "*launcher.json").Where(f => f.EndsWith("launcher.json", StringComparison.OrdinalIgnoreCase) && !IsJsonObject(f)).ToList();
+        }
+
+        /// <summary>Renames the damaged settings files. Returns their names.</summary>
+        public static List<string> SetAsideBrokenConfigs(string dir)
+        {
+            List<string> broken = BrokenConfigs(dir);
+            foreach (string file in broken) File.Move(file, file + ".broken-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+            return broken.Select(Path.GetFileName).ToList();
+        }
+
+        static bool IsJsonObject(string file)
+        {
+            string text;
+            try { text = new System.Text.UTF8Encoding(false, true).GetString(File.ReadAllBytes(file)).TrimStart('\uFEFF'); }
+            catch (ArgumentException) { return false; }
+            if (Regex.IsMatch(text, @"[\x00-\x08\x0B\x0C\x0E-\x1F]")) return false;
+
+            // Strings become 1, other values 2, objects 3; arrays and objects are then folded from the inside out.
+            text = Regex.Replace(text, @"""(?:[^""\\\x00-\x1F]|\\(?:[""\\/bfnrt]|u[0-9a-fA-F]{4}))*""", "\u0001");
+            text = Regex.Replace(text, @"(?<![\w.+-])(?:-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)(?![\w.+-])", "\u0002");
+            text = Regex.Replace(text, @"\s+", "");
+            for (string before = null; before != text;)
+            {
+                before = text;
+                text = Regex.Replace(text, "\\{(?:\u0001:[\u0001-\u0003](?:,\u0001:[\u0001-\u0003])*)?\\}|\\[(?:[\u0001-\u0003](?:,[\u0001-\u0003])*)?\\]", m => m.Value[0] == '{' ? "\u0003" : "\u0002");
+            }
+            return text == "\u0003";
+        }
+
         /// <summary>If there are several copies, returns the one with the newest log.</summary>
         public static string Find(UserFolders user, TimeSpan limit)
         {

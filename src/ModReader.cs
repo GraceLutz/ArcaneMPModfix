@@ -202,6 +202,11 @@ namespace ModFixer
             try { log = ReadLogs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
 
+            List<string> broken = new List<string>();
+            try { broken = ArcaneLocator.BrokenConfigs(arcaneDir); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+            if (broken.Count > 0) sb.AppendLine("WARNING: ArcaneMP's settings file is damaged, so ArcaneMP does not start: " + string.Join(", ", broken.Select(Path.GetFileName)) + ". The automatic fix repairs it.");
+
             if (logError != null) sb.AppendLine("The log cannot be read: " + logError);
             else if (arcaneDir == null) sb.AppendLine("The ArcaneMP folder was not found, so the log cannot be read. Use the Browse button above to select the folder that contains ArcaneMPLauncher.exe.");
             else if (log == null) sb.AppendLine("There is no log file here: " + ArcaneLocator.LogPath(arcaneDir));
