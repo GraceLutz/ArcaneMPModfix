@@ -7,12 +7,12 @@ namespace ModFixer
 {
     static class Program
     {
-        public const string ElevatedSwitch = "--elevated-fix", ElevatedModsSwitch = "--elevated-mods", ElevatedAllowSwitch = "--elevated-allow";
+        public const string ElevatedSwitch = "--elevated-fix", ElevatedModsSwitch = "--elevated-mods", ElevatedAllowSwitch = "--elevated-allow", ElevatedForeignSwitch = "--elevated-foreign";
 
         [STAThread]
         static int Main(string[] args)
         {
-            if (args.Length == 3 && (args[0] == ElevatedSwitch || args[0] == ElevatedModsSwitch)) return RunElevated(args[0], args[1], args[2]);
+            if (args.Length == 3 && (args[0] == ElevatedSwitch || args[0] == ElevatedModsSwitch || args[0] == ElevatedForeignSwitch)) return RunElevated(args[0], args[1], args[2]);
             if (args.Length == 3 && args[0] == ElevatedAllowSwitch) return AllowPrograms(args[1], args[2]);
 
             Application.EnableVisualStyles();
@@ -28,6 +28,7 @@ namespace ModFixer
             {
                 if (!GameLocator.IsGameRoot(root)) return 2;
                 var game = new GameInstall { Root = root };
+                if (action == ElevatedForeignSwitch) { GameLocator.SetAsideForeign(game); return 0; }
                 FileOps.EnsureModsFolder(game);
                 FileOps.GrantModify(game.Mods, new SecurityIdentifier(sid));
                 if (action == ElevatedModsSwitch)

@@ -105,13 +105,30 @@ namespace ModFixer
             return game.Source == "Epic" || root.IndexOf(@"\Epic Games\", StringComparison.OrdinalIgnoreCase) >= 0 || Directory.Exists(Path.Combine(game.Root, ".egstore")) ? "Epic" : null;
         }
 
-        static readonly string[] Injectors = { "dxgi.dll", "d3d11.dll", "d3d12.dll", "dinput8.dll", "dsound.dll", "dwmapi.dll", "version.dll", "winhttp.dll", "winmm.dll", "xinput1_3.dll", "UE4SS.dll", @"ue4ss\UE4SS.dll" };
+        static readonly string[] Injectors = { "dxgi.dll", "d3d11.dll", "d3d12.dll", "dinput8.dll", "dsound.dll", "dwmapi.dll", "version.dll", "winhttp.dll", "winmm.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll", "UE4SS.dll", @"ue4ss\UE4SS.dll" };
 
         /// <summary>Files other tools put beside the game's exe. The store's file check does not remove them.</summary>
         public static List<string> ForeignFiles(GameInstall game)
         {
-            string dir = Path.Combine(game.Phoenix, "Binaries", "Win64");
+            string dir = ExeDir(game);
             return Injectors.Select(f => Path.Combine(dir, f.Replace('\\', Path.DirectorySeparatorChar))).Where(File.Exists).ToList();
+        }
+
+        static string ExeDir(GameInstall game) { return Path.Combine(game.Phoenix, "Binaries", "Win64"); }
+
+        public static string ForeignDir(GameInstall game) { return Path.Combine(game.Phoenix, "ModFixer-SetAside"); }
+
+        /// <summary>Moves those files out of the exe's folder. Deletes nothing. Returns the folder they went to.</summary>
+        public static string SetAsideForeign(GameInstall game)
+        {
+            string dir = Path.Combine(ForeignDir(game), DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+            foreach (string file in ForeignFiles(game))
+            {
+                string target = Path.Combine(dir, file.Substring(ExeDir(game).Length + 1));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Move(file, target);
+            }
+            return dir;
         }
 
         static string GuessSource(string root)

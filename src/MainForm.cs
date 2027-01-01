@@ -315,13 +315,25 @@ namespace ModFixer
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             Say("=== CHECKING THE GAME FILES ===", Gold);
             Say("ArcaneMP did not recognise the game's HogwartsLegacy.exe. This is not a mod error.", Light);
-            string store = GameLocator.Store(game), what = store == "Steam" ? "Steam is checking and repairing the game files now." : store == "Epic" ? "The Epic Games Launcher opens now. Do this in the Library:\n\n1. Click the three dots (...) at Hogwarts Legacy.\n2. Manage\n3. Verify" : store == "Xbox" ? "Do this in the Xbox app:\n\n1. Right-click Hogwarts Legacy, then Manage.\n2. Files\n3. Verify and repair" : "Check the game files in the launcher you got the game from (Steam: Properties > Installed Files > Verify; Epic: ... > Manage > Verify).";
             List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
-            if (foreign.Count > 0)
+            if (foreign.Count > 0 && MessageBox.Show(this, "Another tool (such as ReShade, UE4SS or a stutter fix) put these files beside the game's exe. They can keep ArcaneMP from starting:\n   " + string.Join("\n   ", foreign) + "\n\nMove them aside? They are not deleted, they go here:\n   " + GameLocator.ForeignDir(game) + "\n\nThe tool they belong to will not work in the game until you put them back.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             {
-                Say("These files are not part of the game and can get in ArcaneMP's way: " + string.Join(", ", foreign.Select(f => ModReader.Anonymize(f, user))), Gold);
-                what += "\n\nThese files are not part of the game and can get in ArcaneMP's way. If the error comes back, move them out of this folder:\n   " + string.Join("\n   ", foreign);
+                try
+                {
+                    string dir = await Task.Run(() =>
+                    {
+                        try { return GameLocator.SetAsideForeign(game); }
+                        catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedForeignSwitch); return GameLocator.ForeignDir(game); }
+                    });
+                    Say("✔ Moved aside: " + string.Join(", ", foreign.Select(Path.GetFileName)), Good);
+                    StartArcane();
+                    Say("If ArcaneMP starts now, these files were the problem. If you get the same error, choose this again: the game files are checked next. To put the files back, move them from here to Phoenix\\Binaries\\Win64: " + dir, Light);
+                }
+                catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ The files could not be moved: " + ModReader.Anonymize(e.Message, user), Bad); }
+                return;
             }
+
+            string store = GameLocator.Store(game), what = store == "Steam" ? "Steam is checking and repairing the game files now." : store == "Epic" ? "The Epic Games Launcher opens now. Do this in the Library:\n\n1. Click the three dots (...) at Hogwarts Legacy.\n2. Manage\n3. Verify" : store == "Xbox" ? "Do this in the Xbox app:\n\n1. Right-click Hogwarts Legacy, then Manage.\n2. Files\n3. Verify and repair" : "Check the game files in the launcher you got the game from (Steam: Properties > Installed Files > Verify; Epic: ... > Manage > Verify).";
             if (store == "Steam" || store == "Epic") Process.Start("explorer.exe", "\"" + (store == "Steam" ? GameLocator.SteamVerifyUri : GameLocator.EpicLibraryUri) + "\"");
             if (MessageBox.Show(this, what + "\n\nIf others on your server get this error now too, ArcaneMP itself needs an update: press Cancel and try again later.\n\nYour saves and mods are kept. Wait until it has finished, then press OK. The program then starts ArcaneMP, which updates itself.", Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
             StartArcane();

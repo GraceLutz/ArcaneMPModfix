@@ -223,6 +223,8 @@ namespace ModFixer
                 Section(sb, "Mods in " + game.Mods, ListMods(game.Mods), Directory.Exists(game.Mods) ? "the folder is empty" : "the folder does not exist");
                 int off = ModSwitch.Off(game).Count;
                 if (off > 0) sb.AppendLine("Turned-off mods: " + off + " (" + ModSwitch.OffDir(game) + ")");
+                List<string> foreign = GameLocator.ForeignFiles(game);
+                if (foreign.Count > 0) sb.AppendLine("Files of other tools beside the game's exe (they can keep ArcaneMP from starting): " + string.Join(", ", foreign.Select(Path.GetFileName)));
                 string parked = Path.Combine(game.Phoenix, "ArcaneMP-ParkedMods");
                 if (Directory.Exists(parked)) sb.AppendLine("Moved aside by ArcaneMP: " + Directory.GetDirectories(parked).Length + " (" + parked + ")");
                 foreach (string stray in GameLocator.StrayModsFolders(game))

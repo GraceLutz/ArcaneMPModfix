@@ -74,7 +74,11 @@ Before the first step it deletes every mod, the same way as the **Delete all mod
 
 ### Automatic fix: ArcaneMP does not start
 
-This is for the message "ArcaneMP can't run on this copy of Hogwarts Legacy". It is not a mod error: ArcaneMP did not recognise the game's `HogwartsLegacy.exe`, because ArcaneMP or the game is out of date, or because something replaced the file. With a Steam copy the program starts the file check. With Epic it opens the library and shows where to click: **... > Manage > Verify**. It then starts ArcaneMP, which updates itself. It also names files of other tools (such as `dxgi.dll` or `UE4SS.dll`) beside the game's exe, but does not delete them. Saves and mods are kept. If many players get this error at the same time, the file check does not help: wait for ArcaneMP's own update.
+This is for the message "ArcaneMP can't run on this copy of Hogwarts Legacy". It is not a mod error: ArcaneMP did not recognise the game's `HogwartsLegacy.exe`, because another tool changes the running game, because ArcaneMP or the game is out of date, or because something replaced the file.
+
+First the program looks for files of other tools beside the game's exe, such as `version.dll` (stutter fix), `dwmapi.dll` (UE4SS) or `dxgi.dll` (ReShade). If there are any, it asks, moves them to `Phoenix\ModFixer-SetAside` and starts ArcaneMP. Nothing is deleted; to put them back, move them to `Phoenix\Binaries\Win64`.
+
+If there are none, it has the game files checked. With a Steam copy the program starts the check. With Epic it opens the library and shows where to click: **... > Manage > Verify**. It then starts ArcaneMP, which updates itself. Saves and mods are kept. If many players get this error at the same time, the file check does not help: wait for ArcaneMP's own update.
 
 ### Delete all mods
 
